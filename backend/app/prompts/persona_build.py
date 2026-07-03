@@ -157,12 +157,18 @@ def persona_extract_typing_fingerprint(name: str, solo_messages: str) -> str:
     ``solo_messages`` is a newline-separated list of only the target person's messages
     (no paired context needed — this is purely surface-pattern extraction).
     Returns a JSON object with keys: capsStyle, abbreviations, emojis, punctuation,
-    emphasisStyle, avgMessageLength.
+    emphasisStyle, avgMessageLength, partnerPronounRegister, firstPersonVerbForms,
+    linguisticStyleExamples, genderTone.
     Very low temperature (0.2) for factual, observational extraction.
     """
+    sender_label = name.strip() or "(no display name — phone/export label only)"
     return (
-        f"You are analysing messages sent by {name} in a WhatsApp conversation.\n"
-        f"Below are their messages, one per line.\n\n"
+        f"You are analysing WhatsApp messages sent by one speaker in a conversation.\n"
+        f"Their export label is: {sender_label!r}\n"
+        f"This label may be a phone number, contact id, or proper name — do NOT treat "
+        f"it as reliable gender evidence unless it is clearly a personal name AND message "
+        f"evidence below is genuinely ambiguous.\n\n"
+        f"Below are ONLY that speaker's own outgoing messages, one per line.\n\n"
         f"Extract their exact typing patterns and return ONLY a JSON object with these keys:\n\n"
         f"\"capsStyle\": one of \"mostly_lowercase\", \"mixed\", \"ALL_CAPS_SOMETIMES\" — "
         f"pick the one that best fits what you actually observe.\n\n"
@@ -189,6 +195,20 @@ def persona_extract_typing_fingerprint(name: str, solo_messages: str) -> str:
         f"(e.g. 'elongation: fstttt, noiceee, bhaiii'). Write 'none' if not observed.\n\n"
         f"\"avgMessageLength\": integer — estimated average character count per message "
         f"based on what you see.\n\n"
+        f"\"partnerPronounRegister\": one short sentence describing how this speaker addresses "
+        f"their chat partner — tu, tum, aap, or mixed — with 1–2 quoted examples FROM these "
+        f"messages only. Write \"unknown\" if not observable.\n\n"
+        f"\"firstPersonVerbForms\": one short sentence listing the first-person Hindi/Hinglish "
+        f"verb endings this speaker ACTUALLY uses, with 2–4 quoted fragments from the messages. "
+        f"Do NOT assume from gender or name — only patterns that appear in THEIR lines.\n\n"
+        f"\"linguisticStyleExamples\": array of up to 3 short verbatim quotes from the messages "
+        f"that best show pronoun register toward the partner AND first-person verb pattern "
+        f"together. Pick distinct representative lines.\n\n"
+        f"\"genderTone\": one of \"female\", \"male\", \"neutral\", \"unknown\" — WEAK secondary "
+        f"hint only. Decide from first-person verb endings in THEIR lines (kar raha/rahi, tha/thi, "
+        f"bolta/bolti, gaya/gayi). Use export label {sender_label!r} only if message evidence is "
+        f"genuinely tied. Prefer \"unknown\" when unclear. Chat runtime will mirror "
+        f"partnerPronounRegister and firstPersonVerbForms instead of applying gender templates.\n\n"
         f"Return ONLY valid JSON — no markdown, no code fences, no explanation. "
         f"Only include patterns you actually observe in the messages.\n\n"
         f"Messages:\n{solo_messages}"

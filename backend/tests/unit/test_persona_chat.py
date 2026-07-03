@@ -1,5 +1,5 @@
 from app.core.schemas import PersonaChatDebugMeta, PersonDetail, SampleMessage, StyleProfile
-from app.prompts.persona_chat import conversation_partner_block
+from app.prompts.persona_chat import conversation_partner_block, linguistic_style_rules_block
 from app.services.persona_chat import _chat_messages, _solo_examples, build_system_prompt
 
 
@@ -193,6 +193,64 @@ def test_build_system_prompt_no_partners_omits_block():
     )
     prompt = build_system_prompt(person, [], [])
     assert "CONVERSATION PARTNER" not in prompt
+
+
+def test_build_system_prompt_linguistic_style_from_fingerprint():
+    person = PersonDetail(
+        id="p1",
+        display_name="Priya",
+        message_count=100,
+        style_profile=StyleProfile(),
+        gender_tone="female",
+        typing_fingerprint={
+            "partnerPronounRegister": "mostly tum toward partner (e.g. \"tum kahan ho\")",
+            "firstPersonVerbForms": "bolti hu, kar rahi, jaaungi",
+            "linguisticStyleExamples": ["bola na chlenge toh chlenge 😂", "main kar rahi thi"],
+        },
+    )
+    prompt = build_system_prompt(person, ["main kar rahi thi"], [])
+    assert "LINGUISTIC STYLE" in prompt
+    assert "mostly tum toward partner" in prompt
+    assert "bolti hu, kar rahi" in prompt
+    assert "bola na chlenge toh chlenge" in prompt
+    assert "MUST use feminine forms" not in prompt
+    assert "persona is female" not in prompt
+
+
+def test_build_system_prompt_linguistic_style_fallback_samples():
+    person = PersonDetail(
+        id="p1",
+        display_name="",
+        message_count=100,
+        style_profile=StyleProfile(),
+        gender_tone="unknown",
+    )
+    prompt = build_system_prompt(person, [], [])
+    assert "LINGUISTIC STYLE" in prompt
+    assert "THEIR REAL MESSAGES" in prompt
+    assert "do not invent a different register" in prompt
+
+
+def test_linguistic_style_rules_block_phone_label():
+    block = linguistic_style_rules_block(None, None, "+91 99999")
+    assert "this person" in block
+    assert "THEIR REAL MESSAGES" in block
+
+
+def test_linguistic_style_rules_block_includes_style_examples():
+    block = linguistic_style_rules_block(None, None, "Priya", ["hn chal"])
+    assert '"hn chal"' in block
+    assert "Mirror pronoun + verb patterns" in block
+
+
+def test_linguistic_style_rules_block_weak_gender_hint():
+    block = linguistic_style_rules_block(
+        {"partnerPronounRegister": "unknown"},
+        "female",
+        "Test",
+    )
+    assert "weak hint" in block
+    assert "Still follow exact forms from samples" in block
 
 
 def test_chat_messages_includes_conversation_summary(monkeypatch):

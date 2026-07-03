@@ -28,6 +28,7 @@ JobStatus = Literal["queued", "running", "done", "error"]
 JobType = Literal["ingest", "persona_train"]
 IngestStatus = Literal["pending", "running", "done", "error"]
 PersonaStatus = Literal["not_enough", "thin", "ready", "training", "ready_model", "error"]
+GenderTone = Literal["female", "male", "neutral", "unknown"]
 
 
 class StyleProfile(ApiModel):
@@ -187,6 +188,8 @@ class PersonDetail(PersonSummary):
     voice_samples: list[dict] | None = None
     # How this person handles stress, offers support, and reacts to conflict (max 3 sentences).
     emotional_profile: str | None = None
+    # Weak secondary hint from train-time extraction; runtime mirrors typingFingerprint + samples.
+    gender_tone: GenderTone | None = None
 
 
 class Citation(ApiModel):

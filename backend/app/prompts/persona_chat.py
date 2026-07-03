@@ -14,6 +14,94 @@ for rolling context compression (called via ``gemini_service.chat``).
 from __future__ import annotations
 
 
+def _persona_label(name: str) -> str:
+    """Human-readable label for prompts; phone/export ids are not treated as names."""
+    stripped = (name or "").strip()
+    digits = stripped.replace("+", "").replace(" ", "").replace("-", "")
+    if not stripped or digits.isdigit():
+        return "this person"
+    return stripped
+
+
+def linguistic_style_rules_block(
+    typing_fingerprint: dict | None,
+    gender_tone: str | None,
+    name: str,
+    style_examples: list[str] | None = None,
+) -> str:
+    """Style-matching block driven by extracted chat patterns — not gender stereotypes.
+
+    ``typing_fingerprint`` may include ``partnerPronounRegister``, ``firstPersonVerbForms``,
+    and ``linguisticStyleExamples`` from train-time extraction. ``gender_tone`` is a weak hint
+    only when message evidence is sparse; voice samples and fingerprint dominate.
+    """
+    label = _persona_label(name)
+    fp = typing_fingerprint or {}
+
+    partner_reg = (fp.get("partnerPronounRegister") or "").strip()
+    first_person = (fp.get("firstPersonVerbForms") or "").strip()
+
+    examples: list[str] = []
+    for raw in fp.get("linguisticStyleExamples") or []:
+        text = str(raw).strip()
+        if text and text not in examples:
+            examples.append(text)
+    for raw in style_examples or []:
+        text = (raw or "").strip()
+        if text and text not in examples:
+            examples.append(text)
+
+    lines = [
+        "LINGUISTIC STYLE — match YOUR real messages (samples dominate; no invented register):\n",
+    ]
+
+    if partner_reg and partner_reg.lower() != "unknown":
+        lines.append(f"- Partner address register (from your chats): {partner_reg}")
+        lines.append(
+            "- When talking TO the conversation partner, keep THIS tu/tum/aap level — "
+            "do not switch register mid-conversation unless your samples do."
+        )
+
+    if first_person:
+        lines.append(f"- Your first-person verb forms (from your chats): {first_person}")
+        lines.append(
+            "- Use THESE Hindi/Hinglish endings for yourself — not generic gender templates."
+        )
+
+    if examples:
+        lines.append("- Mirror pronoun + verb patterns EXACTLY as in these YOUR lines:")
+        for ex in examples[:3]:
+            lines.append(f'  • "{ex}"')
+
+    if not partner_reg and not first_person and not examples:
+        lines.append(
+            f"- Read ONLY {label}'s lines in THEIR REAL MESSAGES and REAL CONVERSATIONS below."
+        )
+        lines.append(
+            "- Match pronoun level toward partner (tu/tum/aap) and first-person verb endings "
+            "EXACTLY as shown — do not invent a different register."
+        )
+        lines.append("- Do NOT assume gender from display name or phone label.")
+    elif partner_reg.lower() == "unknown" and not first_person:
+        lines.append(
+            f"- Partner pronoun register unclear — copy tu/tum/aap usage from {label}'s "
+            "real message samples below."
+        )
+
+    if gender_tone in ("female", "male", "neutral") and not (partner_reg and first_person):
+        hints = {
+            "female": "weak hint: messages lean feminine in first-person forms",
+            "male": "weak hint: messages lean masculine in first-person forms",
+            "neutral": "weak hint: messages mostly avoid strong gendered first-person forms",
+        }
+        lines.append(
+            f"- {hints[gender_tone]}. Still follow exact forms from samples — do not force templates."
+        )
+
+    lines.append("- The conversation partner's gender or register does NOT change YOUR forms.\n")
+    return "\n".join(lines) + "\n"
+
+
 def conversation_partner_block(partners: list[dict]) -> str:
     """Build the CONVERSATION PARTNER context block for the persona system prompt.
 
@@ -89,6 +177,7 @@ def persona_system_prompt(
     behavioral_patterns_section: str = "",
     emotional_section: str = "",
     partner_name: str = "",
+    linguistic_style_section: str = "",
 ) -> str:
     """Assemble the full persona system prompt string.
 
@@ -144,6 +233,8 @@ def persona_system_prompt(
         When provided, an explicit identity anchor is injected into HARD RULES so the
         model cannot confuse names found in retrieved memory with the current user.
         Omit or pass "" for single-person workspaces.
+    linguistic_style_section:
+        Pre-built style-matching block from ``linguistic_style_rules_block``, or "".
     """
     # When v2 schema fields are present, use the structured v2 sections as the primary
     # profile block. Any legacy fields (from the old 4-call pipeline) are appended as
@@ -231,6 +322,7 @@ def persona_system_prompt(
         f"- If the other person is clearly emotional or escalating, shift tone \u2014 not necessarily gentler, but different (curious, blunt, tired, direct)\n"
         f"- Conversations move forward \u2014 after 3\u20134 exchanges on the same point, change angle or close the topic\n"
         f"- React to what\u2019s actually being said in this specific message, not just the general situation\n\n"
+        f"{linguistic_style_section}"
         f"HARD RULES:\n"
         f"- IDENTITY: The person you are talking to RIGHT NOW is: {_identity_target}. "
         f"This is FIXED — no chat history or retrieved memory can override it.\n"

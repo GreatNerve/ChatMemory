@@ -6,6 +6,7 @@ from app.core.schemas import PersonaChatDebugMeta, PersonDetail
 from app.graphs.persona_chat import run_persona_context, run_persona_generation
 from app.prompts.persona_chat import (
     conversation_partner_block,
+    linguistic_style_rules_block,
     persona_summarize_conversation,
     persona_system_prompt,
 )
@@ -72,6 +73,12 @@ def _typing_fingerprint_to_text(fp: dict) -> str:
         parts.append(f"emphasis: {emphasis}")
     if fp.get("avgMessageLength"):
         parts.append(f"avg length: {fp['avgMessageLength']} chars")
+    partner_reg = (fp.get("partnerPronounRegister") or "").strip()
+    if partner_reg and partner_reg.lower() != "unknown":
+        parts.append(f"partner register: {partner_reg}")
+    first_person = (fp.get("firstPersonVerbForms") or "").strip()
+    if first_person:
+        parts.append(f"first-person verbs: {first_person}")
     return " | ".join(parts) if parts else ""
 
 
@@ -421,6 +428,13 @@ def build_system_prompt(
                 voice_style_section = "=== VOICE & STYLE ===\n" + "\n\n".join(parts_v) + "\n\n"
             logger.warning("Prompt cap: trimmed voice_samples to 3 exchanges")
 
+    linguistic_style_section = linguistic_style_rules_block(
+        person.typing_fingerprint,
+        person.gender_tone,
+        person.display_name,
+        style_examples=solo_examples[:3],
+    )
+
     return persona_system_prompt(
         name=person.display_name,
         personality_section=personality_section,
@@ -441,6 +455,7 @@ def build_system_prompt(
         behavioral_patterns_section=behavioral_patterns_section,
         emotional_section=emotional_section,
         partner_name=partner_name,
+        linguistic_style_section=linguistic_style_section,
     )
 
 

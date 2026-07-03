@@ -595,6 +595,7 @@ def get_person(workspace_id: str, person_id: str) -> PersonDetail:
         response_patterns=pdata.get("responsePatterns"),
         voice_samples=pdata.get("voiceSamples"),
         emotional_profile=pdata.get("emotionalProfile"),
+        gender_tone=pdata.get("genderTone"),
     )
 
 
@@ -1104,7 +1105,14 @@ def refresh_person_typing_fingerprint(workspace_id: str, person_id: str) -> None
         return
 
     if data:
-        update_person_record(workspace_id, person_id, {"typingFingerprint": data})
+        updates: dict[str, Any] = {}
+        gender_tone = data.pop("genderTone", None)
+        if gender_tone in ("female", "male", "neutral", "unknown"):
+            updates["genderTone"] = gender_tone
+        if data:
+            updates["typingFingerprint"] = data
+        if updates:
+            update_person_record(workspace_id, person_id, updates)
 
 
 def refresh_person_response_patterns(workspace_id: str, person_id: str) -> None:

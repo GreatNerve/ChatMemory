@@ -216,7 +216,7 @@ export function PersonDetailPage({
           <PersonaBadge status={person.personaStatus} />
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-4">
           <BrutalPanel>
             <p className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">Messages</p>
             <p className="font-mono text-xl">{person.messageCount}</p>
@@ -229,6 +229,24 @@ export function PersonDetailPage({
             <p className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">Hinglish</p>
             <p className="font-mono text-xl">{person.styleProfile.hinglishRatio.toFixed(2)}</p>
           </BrutalPanel>
+          {person.genderTone ? (
+            <BrutalPanel>
+              <p className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">Gender tone</p>
+              <p className="font-mono text-xl capitalize">{person.genderTone}</p>
+            </BrutalPanel>
+          ) : null}
+          {person.typingFingerprint?.partnerPronounRegister ? (
+            <BrutalPanel>
+              <p className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">Partner register</p>
+              <p className="font-mono text-sm leading-snug">{person.typingFingerprint.partnerPronounRegister}</p>
+            </BrutalPanel>
+          ) : null}
+          {person.typingFingerprint?.firstPersonVerbForms ? (
+            <BrutalPanel>
+              <p className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">First-person verbs</p>
+              <p className="font-mono text-sm leading-snug">{person.typingFingerprint.firstPersonVerbForms}</p>
+            </BrutalPanel>
+          ) : null}
         </div>
 
         <BrutalPanel>

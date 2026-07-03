@@ -6,7 +6,28 @@ export type PersonaStatus =
   | "training"
   | "ready_model"
   | "error";
+
+export type GenderTone = "female" | "male" | "neutral" | "unknown";
 export type JobStatus = "queued" | "running" | "done" | "error";
+
+export interface TypingFingerprintAbbrev {
+  from: string;
+  to: string;
+}
+
+/** Train-time typing + linguistic style extraction (mirrors backend typingFingerprint). */
+export interface TypingFingerprint {
+  capsStyle?: string | null;
+  abbreviations?: TypingFingerprintAbbrev[] | null;
+  emojis?: string[] | null;
+  punctuation?: string | null;
+  emphasisStyle?: string | null;
+  avgMessageLength?: number | null;
+  partnerPronounRegister?: string | null;
+  firstPersonVerbForms?: string | null;
+  linguisticStyleExamples?: string[] | null;
+  genderTone?: GenderTone | null;
+}
 
 export interface WorkspaceSummary {
   id: string;
@@ -59,6 +80,10 @@ export interface PersonDetail extends PersonSummary {
   trainEligible: boolean;
   trainWarning: string | null;
   lastTrainJobId?: string | null;
+  /** First-person linguistic gender inferred from chat at train time. */
+  genderTone?: GenderTone | null;
+  /** Structured typing + linguistic style from train-time extraction. */
+  typingFingerprint?: TypingFingerprint | null;
 }
 
 export interface Citation {

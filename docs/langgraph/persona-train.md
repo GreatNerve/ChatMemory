@@ -52,6 +52,8 @@ flowchart LR
 
 `chat_analysis`, `personality`, `writing_style`, and `listening_style` are **non-fatal** — failures log a warning and activation continues with whatever notes were produced.
 
+The `typing_fingerprint` step extracts structured typing patterns plus **linguistic style** from the persona's own messages: `partnerPronounRegister` (tu/tum/aap toward partner), `firstPersonVerbForms` (actual verb endings used), `linguisticStyleExamples` (verbatim quotes), and a weak `genderTone` hint. Values for genderTone: `female`, `male`, `neutral`, `unknown`. Retrain populates new fingerprint fields on existing personas.
+
 ### Rate limiting
 
 Build-time Gemini calls (`chat_analysis`, `personality`, `writing_style`, `listening_style`, and multi-chunk consolidation) share `GeminiRateLimiter`: **14 RPM**, **100k TPM** sliding window (`services/rate_limit.py`).
@@ -70,8 +72,10 @@ Personality, writing-style, and listening-style extraction sample up to 60 messa
 | `writingStyleNotes` | How they type — casing, punctuation, abbreviations, emoji |
 | `chatAnalysis` | Deep patterns — vocabulary, topics, tone, dynamics |
 | `activeListeningStyle` | How they listen/react when others share problems or news |
+| `typingFingerprint` | Caps, abbreviations, partner pronoun register, first-person verb forms, style examples |
+| `genderTone` | Weak secondary hint — runtime mirrors fingerprint + samples, not gender templates |
 
-All four fields are injected into the persona chat system prompt at runtime.
+All four legacy fields plus v2 fingerprint/voice fields are injected into the persona chat system prompt at runtime.
 
 ---
 

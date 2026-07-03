@@ -104,6 +104,8 @@ message + history (+ conversationSummary, previousInteractionId)
 
 Rolling summarization unchanged: client calls `/chat/summarize` when history &gt; 24 turns; keeps last 10 verbatim.
 
+`linguistic_style_rules_block()` is appended before HARD RULES — it mirrors `typingFingerprint` fields (`partnerPronounRegister`, `firstPersonVerbForms`, `linguisticStyleExamples`) plus solo/voice samples. `genderTone` is a weak hint only when fingerprint evidence is sparse; no hardcoded feminine/masculine verb templates.
+
 ---
 
 ## Index noise filter
