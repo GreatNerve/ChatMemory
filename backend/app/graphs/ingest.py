@@ -32,7 +32,9 @@ def _log_step(job_id: str, workspace_id: str, step: str, detail: str = "") -> No
     logger.info(msg)
 
 
-async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> None:
+async def run_ingest_job(
+    job_id: str, workspace_id: str, export_text: str, *, reindex: bool = False
+) -> None:
     t0 = time.perf_counter()
     job_service.update_job(job_id, status="running", step="parsing", percent=5)
     workspace_service.set_ingest_status(workspace_id, "running", job_id)
@@ -40,6 +42,9 @@ async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> No
 
     try:
         settings = get_settings()
+        if reindex:
+            backup = await asyncio.to_thread(workspace_service.backup_workspace, workspace_id)
+            _log_step(job_id, workspace_id, "backup", str(backup))
         cleaned = await asyncio.to_thread(preprocess_whatsapp_export, export_text)
         parsed = await asyncio.to_thread(parse_whatsapp_export, cleaned)
         messages = parsed.messages
@@ -115,6 +120,8 @@ async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> No
                 message="Writing search index to disk...",
             )
             save_t0 = time.perf_counter()
+            if reindex:
+                await asyncio.to_thread(vector_service.reset_index, workspace_id)
             count = await asyncio.to_thread(
                 vector_service.upsert_messages,
                 workspace_id,

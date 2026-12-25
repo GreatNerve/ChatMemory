@@ -1,10 +1,8 @@
-from unittest.mock import patch
-
-import pytest
-
 from app.core.config import get_settings
 from app.graphs import qa as qa_graph
 from app.services import gemini as gemini_service
+import pytest
+from unittest.mock import patch
 
 SAMPLE_CHUNK = {
     "message_id": "msg-1",
@@ -43,14 +41,9 @@ def mock_retrieval(monkeypatch):
 
     monkeypatch.setattr("app.services.rag_chain.rerank_chunks", _rerank)
 
-    monkeypatch.setattr("app.services.rag_chain.embed_service.embed_query", lambda q: [0.1, 0.2])
-
     monkeypatch.setattr(
-        "app.services.rag_chain.vector_service.semantic_search",
-        lambda *args, **kwargs: [SAMPLE_CHUNK],
+        "app.services.rag_chain.hybrid_search", lambda *args, **kwargs: [SAMPLE_CHUNK]
     )
-
-    monkeypatch.setattr("app.services.rag_chain.bm25_service.load_index", lambda ws: None)
 
 
 @pytest.mark.asyncio

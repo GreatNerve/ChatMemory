@@ -1,84 +1,59 @@
+from app.services.retrieval import (
+    _merge_window_ranges,
+    apply_recency,
+    expand_hits_with_context,
+    expand_to_turn_windows,
+    fuse_rankings,
+    hybrid_search,
+)
 from datetime import datetime, timezone
 from unittest.mock import patch
 
-import pytest
 
-from app.services.retrieval import (
-    _merge_hits,
-    _merge_window_ranges,
-    _person_pass_weak,
-    _score_gate,
-    expand_hits_with_context,
-    expand_to_turn_windows,
-)
-
-
-def test_person_pass_weak_when_empty():
-    assert _person_pass_weak([], weak_threshold=0.3, min_strong_hits=2, strong_score=0.25)
+def _hit(mid: str, score: float = 0.0, timestamp: str = "") -> dict:
+    return {
+        "message_id": mid,
+        "score": score,
+        "speaker": "Alice",
+        "timestamp": timestamp,
+        "snippet": f"text {mid}",
+    }
 
 
-def test_person_pass_weak_when_scores_low():
-    hits = [{"message_id": "a", "score": 0.1}, {"message_id": "b", "score": 0.15}]
-    assert _person_pass_weak(hits, weak_threshold=0.3, min_strong_hits=2, strong_score=0.25)
+def test_fuse_rankings_ignores_raw_score_scale():
+    """BM25 scores are unbounded, so only rank may count."""
+    semantic = [_hit("both", 0.9), _hit("sem", 0.8)]
+    keyword = [_hit("kw", 25.0), _hit("both", 20.0)]
+    fused = fuse_rankings([semantic, keyword])
+    assert [h["message_id"] for h in fused][0] == "both"
+    assert len(fused) == 3
 
 
-def test_person_pass_strong_when_enough_hits():
-    hits = [
-        {"message_id": "a", "score": 0.5},
-        {"message_id": "b", "score": 0.4},
-    ]
-    assert not _person_pass_weak(hits, weak_threshold=0.3, min_strong_hits=2, strong_score=0.25)
+def test_recency_is_measured_from_the_end_of_the_chat():
+    hits = [_hit("old", 0.5, "2020-01-01T00:00:00"), _hit("new", 0.5, "2020-12-30T00:00:00")]
+    end = datetime(2020, 12, 31)
+    assert apply_recency(hits, "current", end)[0]["message_id"] == "new"
+    assert apply_recency(hits, "historical", end)[0]["message_id"] == "old"
 
 
-def test_merge_hits_dedupes_by_message_id():
-    semantic = [{"message_id": "1", "score": 0.9, "snippet": "a"}]
-    keyword = [{"message_id": "1", "score": 0.2, "snippet": "a"}, {"message_id": "2", "score": 0.8}]
-    merged = _merge_hits(semantic, keyword, limit=5)
-    assert len(merged) == 2
-    assert merged[0]["message_id"] == "1"
-    assert merged[0]["score"] == 0.9
+def test_hybrid_search_passes_filters_to_both_indexes():
+    from unittest.mock import MagicMock
 
-
-# ---------------------------------------------------------------------------
-# Score-gate tests — verifies that low-confidence hits are blocked from
-# being injected as persona memory context.
-# ---------------------------------------------------------------------------
-
-
-def test_score_gate_removes_hits_below_threshold():
-    hits = [
-        {"message_id": "a", "score": 0.40},
-        {"message_id": "b", "score": 0.20},  # below 0.35 threshold
-        {"message_id": "c", "score": 0.35},  # exactly at threshold — keep
-    ]
-    result = _score_gate(hits, min_score=0.35)
-    ids = [h["message_id"] for h in result]
-    assert "b" not in ids, "Hit below threshold should be dropped"
-    assert "a" in ids
-    assert "c" in ids
-
-
-def test_score_gate_returns_empty_when_all_below_threshold():
-    hits = [
-        {"message_id": "x", "score": 0.10},
-        {"message_id": "y", "score": 0.15},
-    ]
-    result = _score_gate(hits, min_score=0.35)
-    assert result == [], "All hits below threshold → empty list, no hallucination context injected"
-
-
-def test_score_gate_passthrough_when_min_score_zero():
-    hits = [{"message_id": "z", "score": 0.01}]
-    result = _score_gate(hits, min_score=0.0)
-    assert result == hits, "min_score=0 should disable the gate entirely"
-
-
-def test_score_gate_handles_missing_score_field():
-    hits = [{"message_id": "m"}, {"message_id": "n", "score": 0.50}]
-    result = _score_gate(hits, min_score=0.35)
-    ids = [h["message_id"] for h in result]
-    assert "m" not in ids, "Hit with no score should be treated as 0 and dropped"
-    assert "n" in ids
+    bm25 = MagicMock()
+    bm25.search.return_value = [_hit("kw", 12.0)]
+    with (
+        patch("app.services.retrieval.embed_service.embed_texts", return_value=[[0.1], [0.2]]),
+        patch(
+            "app.services.retrieval.vector_service.semantic_search", return_value=[_hit("s", 0.9)]
+        ) as semantic,
+        patch("app.services.retrieval.bm25_service.load_index", return_value=bm25),
+    ):
+        hits = hybrid_search("ws", ["Q one", "q two"], 5, speaker="Alice", date_to="2024-01-01")
+    assert {h["message_id"] for h in hits} == {"kw", "s"}
+    assert semantic.call_count == 2
+    assert semantic.call_args.kwargs["speaker"] == "Alice"
+    assert bm25.search.call_args.kwargs["speaker"] == "Alice"
+    assert bm25.search.call_args.kwargs["date_to"] == "2024-01-01"
 
 
 # ---------------------------------------------------------------------------
@@ -297,160 +272,29 @@ def test_timeline_cache_same_mtime_returns_cached():
 
 
 # ---------------------------------------------------------------------------
-# fast_retrieve — multi-query / cross-language path
+# Excerpt selection
 # ---------------------------------------------------------------------------
 
 
-def _make_hit(mid: str, score: float) -> dict:
-    # Use a neutral snippet (30-100 chars, no digits, no caps) so the density
-    # scorer adds no bonus or penalty and existing score-gate tests stay valid.
-    snippet = f"{mid} retrieved message context here"
-    return {"message_id": mid, "score": score, "speaker": "Alice", "snippet": snippet}
+def _long_timeline():
+    return [_make_message(f"m{i}", "Alice", f"line {i}", i) for i in range(60)]
 
 
-def test_fast_retrieve_single_query_uses_standard_gate():
-    """Single-query path uses persona_memory_inject_min_score (0.35 default).
-
-    A hit at 0.30 should be dropped; a hit at 0.36 should survive.
-    """
-    from unittest.mock import MagicMock, patch
-
-    from app.services.retrieval import fast_retrieve
-
-    semantic_hits = [_make_hit("a", 0.36), _make_hit("b", 0.30)]
-
-    with patch("app.services.retrieval.embed_service.embed_query", return_value=[0.1] * 4), \
-         patch("app.services.retrieval.vector_service.semantic_search", return_value=semantic_hits), \
-         patch("app.services.retrieval.bm25_service.load_index", return_value=None):
-        result = fast_retrieve("ws1", ["internship"], "pid1", "Alice")
-
-    ids = [h["message_id"] for h in result]
-    assert "a" in ids, "Score 0.36 >= 0.35 should pass the gate"
-    assert "b" not in ids, "Score 0.30 < 0.35 should be dropped in single-query mode"
+def test_expand_keeps_best_blocks_not_oldest():
+    hits = [_hit("m5", 0.1), _hit("m30", 0.9)]
+    with patch(
+        "app.services.retrieval.workspace_service.load_export_timeline",
+        return_value=_long_timeline(),
+    ):
+        blocks = expand_to_turn_windows("ws", hits, window_before=1, window_after=1, max_blocks=1)
+    assert len(blocks) == 1
+    assert "line 30" in blocks[0]
 
 
-def test_fast_retrieve_multi_query_uses_cross_lang_gate():
-    """Multi-query path uses persona_memory_inject_min_score_cross_lang (0.22 default).
-
-    A hit at 0.28 should pass the cross-lang gate even though it would fail
-    the standard 0.35 gate.
-    """
-    from unittest.mock import patch
-
-    from app.services.retrieval import fast_retrieve
-
-    # Hit at 0.28 — below standard 0.35 but above cross-lang 0.22
-    semantic_hits = [_make_hit("cross_lang_hit", 0.28), _make_hit("low", 0.10)]
-
-    with patch("app.services.retrieval.embed_service.embed_query", return_value=[0.1] * 4), \
-         patch("app.services.retrieval.vector_service.semantic_search", return_value=semantic_hits), \
-         patch("app.services.retrieval.bm25_service.load_index", return_value=None):
-        result = fast_retrieve("ws1", ["intern lag gayi", "internship", "interning"], "pid1", "Alice")
-
-    ids = [h["message_id"] for h in result]
-    assert "cross_lang_hit" in ids, "0.28 should pass cross-lang gate of 0.22"
-    assert "low" not in ids, "0.10 should be dropped even in cross-lang mode"
-
-
-def test_fast_retrieve_multi_query_deduplicates_hits():
-    """Same message_id returned by multiple queries should appear only once in output."""
-    from unittest.mock import patch
-
-    from app.services.retrieval import fast_retrieve
-
-    # Both queries return the same message_id with different scores
-    def fake_search(workspace_id, query_vec, k, **kwargs):
-        return [_make_hit("shared", 0.40), _make_hit("unique", 0.38)]
-
-    with patch("app.services.retrieval.embed_service.embed_query", return_value=[0.1] * 4), \
-         patch("app.services.retrieval.vector_service.semantic_search", side_effect=fake_search), \
-         patch("app.services.retrieval.bm25_service.load_index", return_value=None):
-        result = fast_retrieve("ws1", ["query one", "query two"], "pid1", "Alice")
-
-    ids = [h["message_id"] for h in result]
-    assert ids.count("shared") == 1, "Shared hit must not be duplicated in merged output"
-
-
-def test_fast_retrieve_multi_hit_promotion():
-    """A hit appearing in 2+ query result sets gets a lower effective gate (×0.65 of cross_lang_min).
-
-    cross_lang_min default = 0.22 → gate for multi-hit = max(0.22 * 0.65, 0.10) ≈ 0.143.
-    A hit at 0.15 that appears for 2 queries should pass; one at 0.08 should not.
-    """
-    from unittest.mock import patch
-
-    from app.services.retrieval import fast_retrieve
-
-    call_count = [0]
-
-    def fake_search(workspace_id, query_vec, k, **kwargs):
-        # Both queries return the same hit — simulating multi-signal corroboration.
-        call_count[0] += 1
-        return [_make_hit("multi_hit", 0.15), _make_hit("noise", 0.08)]
-
-    with patch("app.services.retrieval.embed_service.embed_query", return_value=[0.1] * 4), \
-         patch("app.services.retrieval.vector_service.semantic_search", side_effect=fake_search), \
-         patch("app.services.retrieval.bm25_service.load_index", return_value=None):
-        result = fast_retrieve("ws1", ["intern lag gayi", "internship"], "pid1", "Alice")
-
-    ids = [h["message_id"] for h in result]
-    assert "multi_hit" in ids, "0.15 multi-signal hit should pass the promoted gate (~0.143)"
-    assert "noise" not in ids, "0.08 is below even the promoted floor of 0.10"
-
-
-# ---------------------------------------------------------------------------
-# _chunk_density — information density scoring
-# ---------------------------------------------------------------------------
-
-
-def test_chunk_density_positive_for_fact_dense_chunk():
-    """A long chunk with numbers and proper nouns should get a positive bonus."""
-    from app.services.retrieval import _chunk_density
-
-    dense = (
-        "Alice got her offer letter from EY yesterday — joining on July 15, 2024. "
-        "Package is 9.5 LPA. She was thrilled and said NSUT placement cell was helpful."
-    )
-    bonus = _chunk_density(dense)
-    assert bonus > 0, f"Expected positive density bonus for fact-dense chunk, got {bonus}"
-
-
-def test_chunk_density_negative_for_short_ack():
-    """A very short acknowledgement message should get a negative density bonus."""
-    from app.services.retrieval import _chunk_density
-
-    ack = "ok"
-    bonus = _chunk_density(ack)
-    assert bonus < 0, f"Expected negative density bonus for short ack, got {bonus}"
-
-
-def test_apply_recency_boost_historical_penalises_recent_chunks():
-    """query_intent='historical' should penalise very recent chunks (< 30 days old)."""
-    from datetime import timedelta
-
-    from app.services.retrieval import _apply_recency_boost
-
-    now = datetime.now(timezone.utc)
-    recent_ts = (now - timedelta(days=5)).isoformat()
-    old_ts = (now - timedelta(days=200)).isoformat()
-
-    hits = [
-        {"message_id": "recent", "score": 0.50, "timestamp": recent_ts},
-        {"message_id": "old",    "score": 0.50, "timestamp": old_ts},
-        {"message_id": "no_ts",  "score": 0.50, "timestamp": ""},
-    ]
-
-    result = _apply_recency_boost(hits, query_intent="historical")
-    by_id = {h["message_id"]: h for h in result}
-
-    # Recent chunk should be penalised (-0.03)
-    assert by_id["recent"]["score"] < 0.50, (
-        "Recent chunk should be penalised with query_intent='historical'"
-    )
-    # Old chunk (>180 days) should be boosted (+0.05)
-    assert by_id["old"]["score"] > 0.50, (
-        "Old chunk (>180 days) should be boosted with query_intent='historical'"
-    )
-    # No-timestamp chunk should be unchanged
-    assert by_id["no_ts"]["score"] == 0.50, "Chunk without timestamp should be unchanged"
-
+def test_expand_blocks_carry_dates():
+    with patch(
+        "app.services.retrieval.workspace_service.load_export_timeline",
+        return_value=_long_timeline(),
+    ):
+        blocks = expand_to_turn_windows("ws", [_hit("m5", 0.9)], max_blocks=1)
+    assert "15 Mar 2024" in blocks[0]

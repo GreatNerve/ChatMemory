@@ -5,13 +5,10 @@ from __future__ import annotations
 from app.core.config import get_settings
 from app.core.schemas import AskResponse, Citation
 from app.prompts.qa import qa_grounded_answer, qa_rerank_chunks, qa_rewrite_query
-from app.services import bm25 as bm25_service
-from app.services import embed as embed_service
 from app.services import gemini as gemini_service
-from app.services import vector_index as vector_service
 from app.services.langchain_llm import get_chat_model, uses_gemini
 from app.services.rerank_utils import parse_rerank_scores
-from app.services.retrieval import expand_hits_with_context
+from app.services.retrieval import expand_hits_with_context, hybrid_search
 from langchain_core.messages import HumanMessage, SystemMessage
 import logging
 from typing import Any
@@ -133,52 +130,16 @@ def run_qa_pipeline(
     is_multi = len(queries) > 1
     logger.info("Q&A multi-query (%d): %s (ws=%s)", len(queries), queries, workspace_id[:8])
 
-    bm25_index = bm25_service.load_index(workspace_id)
+    candidates = hybrid_search(
+        workspace_id,
+        [question, *queries],
+        settings.qa_semantic_top_k,
+        speaker=speaker,
+        date_from=date_from,
+        date_to=date_to,
+    )[: settings.qa_rerank_candidates]
 
-    # BM25 keyword expansion: join all unique terms from every query so a single BM25
-    # pass sees the full vocabulary across phrasings.
-    all_terms = list(dict.fromkeys(term for q in queries for term in q.split()))
-    combined_bm25_query = " ".join(all_terms)
-    keyword: list[dict[str, Any]] = []
-    if bm25_index:
-        keyword = bm25_index.search(combined_bm25_query, settings.qa_bm25_top_k)
-
-    # Run one semantic search per query variant; collect deduplicated candidates and
-    # track how many queries each message was found in (used for the score boost below).
-    all_candidates: dict[str, dict[str, Any]] = {}
-    query_hit_count: dict[str, int] = {}
-
-    for query in queries:
-        query_vec = embed_service.embed_query(query)
-        semantic = vector_service.semantic_search(
-            workspace_id,
-            query_vec,
-            settings.qa_semantic_top_k,
-            speaker=speaker,
-            date_from=date_from,
-            date_to=date_to,
-        )
-        per_query = bm25_service.hybrid_merge(semantic, keyword)
-        for chunk in per_query:
-            mid = chunk["message_id"]
-            query_hit_count[mid] = query_hit_count.get(mid, 0) + 1
-            if mid not in all_candidates or float(chunk.get("score", 0)) > float(
-                all_candidates[mid].get("score", 0)
-            ):
-                all_candidates[mid] = chunk
-
-    # Boost chunks retrieved by 2+ different query phrasings — appearing in multiple
-    # semantic passes is a strong cross-language relevance signal.
-    candidates: list[dict[str, Any]] = []
-    for mid, chunk in all_candidates.items():
-        c = dict(chunk)
-        count = query_hit_count[mid]
-        if count > 1:
-            c["score"] = float(c.get("score", 0)) * (1.0 + 0.15 * (count - 1))
-        candidates.append(c)
-    candidates.sort(key=lambda x: float(x.get("score", 0)), reverse=True)
-
-    ranked = rerank_chunks(queries[0], candidates, settings.qa_rerank_top_k)
+    ranked = rerank_chunks(question, candidates, settings.qa_rerank_top_k)
 
     # Lower grade threshold on the multi-query path so cross-language matches that
     # individually score just below 0.6 are not discarded at grading.

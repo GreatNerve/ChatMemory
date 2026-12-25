@@ -29,6 +29,12 @@ export function useDeleteWorkspaceMutation() {
   });
 }
 
+export function useReindexWorkspaceMutation(workspaceId: string) {
+  return useMutation({
+    mutationFn: () => apiPost<{ jobId: string }>(`/workspaces/${workspaceId}/reindex`),
+  });
+}
+
 export function useAskMutation(workspaceId: string) {
   return useMutation({
     mutationFn: (body: {

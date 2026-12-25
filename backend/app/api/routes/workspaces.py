@@ -157,6 +157,29 @@ async def create_workspace(
     }
 
 
+@router.post("/{workspace_id}/reindex", status_code=202)
+async def reindex_workspace(workspace_id: str) -> dict:
+    """Rebuild the index from the stored export; people ids and trained personas are kept."""
+    try:
+        ws = workspace_service.get_workspace(workspace_id)
+        text = (workspace_path(workspace_id) / "export.txt").read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail="Workspace not found") from exc
+    if ws.ingest_status == "running":
+        raise HTTPException(status_code=409, detail="Indexing already in progress")
+
+    job = job_service.create_job("ingest", workspace_id=workspace_id)
+    workspace_service.set_ingest_status(workspace_id, "running", job.id)
+
+    async def _run() -> None:
+        from app.graphs import ingest as ingest_graph
+
+        await ingest_graph.run_ingest_job(job.id, workspace_id, text, reindex=True)
+
+    asyncio.create_task(_run())
+    return {"jobId": job.id}
+
+
 @router.delete("/{workspace_id}", status_code=204)
 def delete_workspace(workspace_id: str) -> None:
     try:

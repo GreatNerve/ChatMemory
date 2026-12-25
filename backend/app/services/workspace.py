@@ -36,6 +36,7 @@ from datetime import datetime, timezone
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import shutil
 import threading
@@ -217,6 +218,14 @@ def create_workspace_record(name: str, export_filename: str) -> dict[str, Any]:
     return meta
 
 
+def backup_workspace(workspace_id: str) -> Path:
+    """Copy the workspace to data/backups before a reindex rewrites it."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    target = get_settings().data_root / "backups" / f"{workspace_id}-{stamp}"
+    shutil.copytree(workspace_path(workspace_id), target)
+    return target
+
+
 def get_speaker_count(workspace_id: str) -> int:
     """Return speaker count from workspace metadata (fast, no timeline load)."""
     meta = _load_meta(workspace_id)
@@ -224,11 +233,10 @@ def get_speaker_count(workspace_id: str) -> int:
 
 
 def delete_workspace(workspace_id: str) -> None:
-    import shutil
-    import time
-
     from app.services import bm25 as bm25_service
     from app.services import chroma as chroma_service
+    import shutil
+    import time
 
     ws_dir = workspace_path(workspace_id)
     if not ws_dir.exists():
@@ -259,7 +267,10 @@ def delete_workspace(workspace_id: str) -> None:
 def build_people_from_messages(
     workspace_id: str, messages: list[Message]
 ) -> dict[str, dict[str, Any]]:
-    """Group messages by sender; write people/*.json; return person map."""
+    """Group messages by sender; write people/*.json; return person map.
+
+    On a reindex, existing people keep their id and trained persona fields.
+    """
     by_sender: dict[str, list[Message]] = {}
     for msg in non_system_messages(messages):
         by_sender.setdefault(msg.sender, []).append(msg)
@@ -267,9 +278,14 @@ def build_people_from_messages(
     people: dict[str, dict[str, Any]] = {}
     people_dir = workspace_path(workspace_id) / "people"
     people_dir.mkdir(parents=True, exist_ok=True)
+    existing = {
+        record["displayName"]: record
+        for record in (json.loads(f.read_text(encoding="utf-8")) for f in people_dir.glob("*.json"))
+    }
 
     for sender, msgs in by_sender.items():
-        person_id = str(uuid.uuid4())
+        previous = existing.get(sender, {})
+        person_id = previous.get("id") or str(uuid.uuid4())
         msgs.sort(key=lambda m: m.timestamp)
         texts = [m.text for m in msgs]
         profile = StyleProfile(
@@ -293,6 +309,9 @@ def build_people_from_messages(
             "styleProfile": profile.model_dump(by_alias=True),
             "sampleMessages": samples,
         }
+        if previous.get("personaStatus") == "ready_model":
+            trained = ("personaStatus", "ollamaModelName", "lastTrainJobId", "lastTrainAt")
+            record = {**previous, **record, **{key: previous.get(key) for key in trained}}
         (people_dir / f"{person_id}.json").write_text(
             json.dumps(record, indent=2), encoding="utf-8"
         )

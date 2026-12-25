@@ -6,7 +6,11 @@ import { AppShell } from "@/components/AppShell";
 import { BrutalButton } from "@/components/brutal/BrutalButton";
 import { BrutalPanel } from "@/components/brutal/BrutalPanel";
 import { IngestBadge } from "@/components/brutal/BrutalBadge";
+import { JobProgress } from "@/components/brutal/JobProgress";
 import { WorkspaceAnalyticsPanel } from "@/components/modules/overview/WorkspaceAnalyticsPanel";
+import { useJobStream } from "@/hooks/useJobStream";
+import { useReindexWorkspaceMutation } from "@/react-query/mutations/useWorkspaceMutations";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   useWorkspaceAnalyticsQuery,
   useWorkspaceQuery,
@@ -21,6 +25,14 @@ export function WorkspaceOverviewPage({ workspaceId }: { workspaceId: string }) 
     refreshAnalytics,
   } = useWorkspaceAnalyticsQuery(workspaceId);
   const [isRefreshing, setIsRefreshing] = useState(false);
+  const queryClient = useQueryClient();
+  const reindex = useReindexWorkspaceMutation(workspaceId);
+  const [reindexJobId, setReindexJobId] = useState<string | null>(null);
+  const { job: reindexJob, error: reindexJobError } = useJobStream(reindexJobId, () => {
+    setReindexJobId(null);
+    void queryClient.invalidateQueries();
+  });
+  const reindexError = reindex.error?.message ?? reindexJobError;
 
   async function handleRefreshAnalytics() {
     setIsRefreshing(true);
@@ -82,7 +94,22 @@ export function WorkspaceOverviewPage({ workspaceId }: { workspaceId: string }) 
           <Link href={`/workspace/${workspaceId}/people`}>
             <BrutalButton variant="ghost">People</BrutalButton>
           </Link>
+          <BrutalButton
+            variant="ghost"
+            disabled={reindex.isPending || (reindexJobId !== null && !reindexJobError)}
+            onClick={() => reindex.mutate(undefined, { onSuccess: (r) => setReindexJobId(r.jobId) })}
+          >
+            Rebuild index
+          </BrutalButton>
         </div>
+        {reindexJobId ? (
+          <JobProgress
+            job={reindexJob}
+            connecting={!reindexJob && !reindexJobError}
+            title="Rebuilding index"
+          />
+        ) : null}
+        {reindexError ? <p className="text-sm text-[var(--cm-error)]">{reindexError}</p> : null}
 
         {data.ingestStatus === "done" ? (
           <WorkspaceAnalyticsPanel

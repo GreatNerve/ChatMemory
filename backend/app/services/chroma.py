@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.core.dates import epoch_bounds, to_epoch
 from app.core.paths import workspace_path
 from app.services.langchain_embed import get_embeddings
 from app.services.parser.whatsapp import Message, non_system_messages
@@ -57,6 +58,20 @@ def clear_store_cache(workspace_id: str | None = None) -> None:
     _get_store.cache_clear()
 
 
+def get_collection(workspace_id: str, name: str, *, reset: bool = False) -> Any:
+    """A named side collection (chunks, facts, pairs) in the workspace's Chroma database."""
+    client = _get_store(workspace_id)._client  # noqa: SLF001
+    full_name = f"{_collection_name(workspace_id)}_{name}"
+    if reset and full_name in [c.name for c in client.list_collections()]:
+        client.delete_collection(full_name)
+    return client.get_or_create_collection(full_name, metadata={"hnsw:space": "cosine"})
+
+
+def reset_collection(workspace_id: str) -> None:
+    """Drop every vector so a reindex cannot leave stale ids behind."""
+    _get_store(workspace_id).reset_collection()
+
+
 def upsert_messages(
     workspace_id: str,
     messages: list[Message],
@@ -76,15 +91,17 @@ def upsert_messages(
                 "personId": person_ids_by_sender.get(message.sender, ""),
                 "speaker": message.sender,
                 "timestamp": message.timestamp.isoformat(),
+                "epoch": to_epoch(message.timestamp.isoformat()),
             }
         )
 
     batch = 100
     for i in range(0, len(ids), batch):
-        store.add_texts(
-            texts=documents[i : i + batch],
-            metadatas=metadatas[i : i + batch],
+        # Not store.add_texts(): it ignores precomputed embeddings and embeds again.
+        store._collection.upsert(  # noqa: SLF001
             ids=ids[i : i + batch],
+            documents=documents[i : i + batch],
+            metadatas=metadatas[i : i + batch],
             embeddings=embeddings[i : i + batch],
         )
     return len(usable)
@@ -102,11 +119,17 @@ def semantic_search(
 ) -> list[dict[str, Any]]:
     store = _get_store(workspace_id)
 
-    where: dict[str, Any] | None = None
+    clauses: list[dict[str, Any]] = []
     if person_id:
-        where = {"personId": person_id}
+        clauses.append({"personId": person_id})
     elif speaker:
-        where = {"speaker": speaker}
+        clauses.append({"speaker": speaker})
+    start, end = epoch_bounds(date_from, date_to)
+    if start is not None:
+        clauses.append({"epoch": {"$gte": start}})
+    if end is not None:
+        clauses.append({"epoch": {"$lte": end}})
+    where = {"$and": clauses} if len(clauses) > 1 else (clauses[0] if clauses else None)
 
     # LangChain Chroma: query by precomputed embedding (ingest uses same vectors).
     pairs = store.similarity_search_by_vector_with_relevance_scores(
@@ -116,20 +139,16 @@ def semantic_search(
     )
 
     items: list[dict[str, Any]] = []
-    for doc, score in pairs:
+    for doc, distance in pairs:
         meta = doc.metadata or {}
-        ts = meta.get("timestamp", "")
-        if date_from and ts < date_from:
-            continue
-        if date_to and ts > date_to:
-            continue
         items.append(
             {
                 "message_id": meta.get("messageId") or doc.id or "",
                 "speaker": meta.get("speaker", ""),
-                "timestamp": ts,
+                "timestamp": meta.get("timestamp", ""),
                 "snippet": (doc.page_content or "")[:500],
-                "score": float(score),
+                # Chroma returns cosine distance despite the "relevance" name.
+                "score": 1.0 - float(distance),
             }
         )
     return items

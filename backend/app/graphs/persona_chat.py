@@ -111,7 +111,6 @@ def _node_retrieve(state: PersonaContextState, config: RunnableConfig) -> Person
     # Use Gemini-generated multi-queries when available; fall back to the raw user message.
     queries: list[str] = state.get("search_queries") or [state["user_message"].strip()]
     workspace_id = state["workspace_id"]
-    person_id = state["person_id"]
     person_name = state["person_display_name"]
     # Temporal direction set by classify — controls recency boost in retrieval scoring.
     query_intent: str = state.get("query_intent") or "neutral"
@@ -122,35 +121,19 @@ def _node_retrieve(state: PersonaContextState, config: RunnableConfig) -> Person
         "query_intent": query_intent,
     })
 
-    # fast_retrieve and expand_to_turn_windows are fully synchronous; no asyncio.run
-    # or gpu_lock wrapper needed here — the GPU lock is only acquired by the async
-    # FastAPI route layer (ingest/train jobs) before calling into this sync graph.
     hits = retrieval_service.fast_retrieve(
         workspace_id,
         queries,
-        person_id,
         person_name,
+        top_k=settings.persona_retrieve_top_k,
         query_intent=query_intent,
     )
-
-    # Use the lower cross-language score gate for expand_to_turn_windows when
-    # multi-query mode was used, so borderline matches aren't dropped a second time.
-    min_score = (
-        settings.persona_memory_inject_min_score_cross_lang
-        if len(queries) > 1
-        else settings.persona_memory_inject_min_score
-    )
-
     blocks = retrieval_service.expand_to_turn_windows(
         workspace_id,
         hits,
         window_before=settings.persona_memory_window_before,
         window_after=settings.persona_memory_window_after,
         max_blocks=settings.persona_memory_max_blocks,
-        # Pass the person being discussed so blocks that don't mention them are dropped,
-        # providing a second line of defence on top of the score gate in fast_retrieve.
-        target_person=person_name,
-        min_hit_score=min_score,
     )
 
     # Truncate top_snippet to 80 chars to keep SSE payloads small.

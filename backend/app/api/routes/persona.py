@@ -110,10 +110,8 @@ def cancel_train_persona(workspace_id: str, person_id: str) -> dict:
 
 
 def _chat_history(body: PersonaChatRequest) -> list[dict[str, str]]:
-    history: list[dict[str, str]] = []
-    for turn in body.history[-10:]:
-        history.append({"role": turn.role, "content": turn.content})
-    return history
+    # The service trims to its own window; the UI only summarises every 24 turns.
+    return [{"role": turn.role, "content": turn.content} for turn in body.history]
 
 
 @router.post("/chat", response_model=PersonaChatResponse)

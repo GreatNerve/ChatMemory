@@ -1,9 +1,12 @@
+from app.services.parser.whatsapp import (
+    Message,
+    is_noise_message,
+    non_system_messages,
+    parse_whatsapp_export,
+)
 from datetime import datetime
 from pathlib import Path
-
 import pytest
-
-from app.services.parser.whatsapp import Message, is_noise_message, non_system_messages, parse_whatsapp_export
 
 
 def _msg(text: str, *, is_system: bool = False) -> Message:
@@ -170,3 +173,43 @@ class TestNonSystemMessages:
         assert "real reply here" in texts
         assert "<Media omitted>" not in texts
         assert "image omitted" not in texts
+
+
+class TestStableIds:
+    TEXT = (
+        "9/6/26, 6:22\u202fPM - Rahul: ok\n"
+        "9/6/26, 6:22\u202fPM - Rahul: ok\n"
+        "9/21/26, 6:23\u202fPM - Priya: line one\nline two\n"
+    )
+
+    def test_ids_match_across_parses(self):
+        first = [m.id for m in parse_whatsapp_export(self.TEXT).messages]
+        second = [m.id for m in parse_whatsapp_export(self.TEXT).messages]
+        assert first == second
+
+    def test_identical_messages_get_distinct_ids(self):
+        ids = [m.id for m in parse_whatsapp_export(self.TEXT).messages]
+        assert len(set(ids)) == 3
+
+    def test_ids_survive_appended_messages(self):
+        longer = self.TEXT + "9/22/26, 6:24\u202fPM - Rahul: new\n"
+        before = [m.id for m in parse_whatsapp_export(self.TEXT).messages]
+        after = [m.id for m in parse_whatsapp_export(longer).messages]
+        assert after[: len(before)] == before
+
+
+class TestDateOrder:
+    def test_month_first_applies_to_ambiguous_lines(self):
+        text = "8/12/26, 10:00 - A: x\n8/21/26, 10:00 - B: y\n9/6/26, 10:00 - A: z\n"
+        stamps = [m.timestamp for m in parse_whatsapp_export(text).messages]
+        assert [(t.month, t.day) for t in stamps] == [(8, 12), (8, 21), (9, 6)]
+
+    def test_day_first_applies_to_ambiguous_lines(self):
+        text = "12/8/26, 10:00 - A: x\n21/8/26, 10:00 - B: y\n6/9/26, 10:00 - A: z\n"
+        stamps = [m.timestamp for m in parse_whatsapp_export(text).messages]
+        assert [(t.month, t.day) for t in stamps] == [(8, 12), (8, 21), (9, 6)]
+
+    def test_fully_ambiguous_file_uses_chronological_order(self):
+        text = "1/11/26, 10:00 - A: x\n1/12/26, 10:00 - B: y\n2/1/26, 10:00 - A: z\n"
+        stamps = [m.timestamp for m in parse_whatsapp_export(text).messages]
+        assert [(t.month, t.day) for t in stamps] == [(1, 11), (1, 12), (2, 1)]
