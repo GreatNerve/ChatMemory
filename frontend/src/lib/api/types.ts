@@ -95,7 +95,7 @@ export interface Citation {
 }
 
 export interface AskResponse {
-  status: "answered" | "not_found";
+  status: "answered" | "partial" | "not_found";
   answer: string | null;
   reason?: string | null;
   citations: Citation[];
@@ -107,20 +107,22 @@ export interface ChatMessage {
   content: string;
 }
 
-/** Routing + retrieval decisions captured per persona reply (for the thinking accordion). */
+export type Answerability = "supported" | "partial" | "none" | "not_factual";
+
+/** How a persona reply was grounded (for the thinking panel). */
 export interface ChatDebugMeta {
-  route?: string | null;           // "casual" | "memory" | "ambiguous"
-  needsHistory?: boolean | null;
-  needsRewrite?: boolean | null;
-  rewrittenQuery?: string | null;  // context-resolved query used for retrieval
-  searchQueries?: string[] | null; // all queries sent to BM25/Chroma
-  blocksRetrieved?: number | null; // memory blocks injected into system prompt
+  intent: "small_talk" | "opinion" | "fact" | "summary";
+  answerability: Answerability;
+  searchQueries?: string[] | null;
+  evidenceCount: number;
+  attempts: number;
+  sourceMessageIds: string[];
 }
 
 /** One stage event emitted by the backend context/generation graph. */
 export interface StageEvent {
   type: "stage";
-  stage: "route" | "classify" | "rewrite" | "retrieve" | "generate";
+  stage: "plan" | "retrieve" | "generate" | "check";
   status: "running" | "done";
   input: Record<string, unknown> | null;
   output: Record<string, unknown> | null;
@@ -129,7 +131,6 @@ export interface StageEvent {
 export interface PersonaChatRequest {
   message: string;
   history: ChatMessage[];
-  previousInteractionId?: string | null;
   conversationSummary?: string | null;
 }
 
@@ -146,7 +147,7 @@ export interface PersonaSummarizeResponse {
 export interface PersonaChatResponse {
   reply: string;
   model: string;
-  interactionId?: string | null;
+  debugMeta: ChatDebugMeta;
 }
 
 export interface JobSnapshot {

@@ -1,17 +1,12 @@
-"""Hybrid retrieval shared by Q&A and persona chat, plus conversation-window expansion."""
+"""Hybrid message search and rank fusion, used by the evidence step."""
 
 from __future__ import annotations
 
 from app.services import bm25 as bm25_service
 from app.services import embed as embed_service
 from app.services import vector_index as vector_service
-from app.services import workspace as workspace_service
-from app.services.parser.whatsapp import is_noise_message
 from datetime import datetime
-import logging
 from typing import Any
-
-logger = logging.getLogger("chatmemory.retrieval")
 
 # Standard reciprocal-rank-fusion constant; damps the gap between top ranks.
 _RRF_K = 60
@@ -70,119 +65,3 @@ def hybrid_search(
         if bm25:
             rankings.append(bm25.search(query, top_k, **filters))
     return fuse_rankings(rankings)
-
-
-def fast_retrieve(
-    workspace_id: str,
-    queries: list[str],
-    person_display_name: str,
-    *,
-    top_k: int,
-    query_intent: str = "neutral",
-) -> list[dict[str, Any]]:
-    """Persona memory search: the person's own messages rank first, the group fills in."""
-    own = hybrid_search(workspace_id, queries, top_k, speaker=person_display_name)
-    group = hybrid_search(workspace_id, queries, top_k)
-    hits = fuse_rankings([own, group])
-    timeline = workspace_service.load_export_timeline(workspace_id)
-    if timeline:
-        hits = apply_recency(hits, query_intent, timeline[-1].timestamp)
-    logger.info("Retrieval ws=%s queries=%d hits=%d", workspace_id[:8], len(queries), len(hits))
-    return hits[:top_k]
-
-
-def _merge_window_ranges(
-    ranges: list[tuple[int, int, float]],
-    adjacency_gap: int = 2,
-) -> list[tuple[int, int, float]]:
-    """Merge sorted (start, end, max_score) tuples that overlap or are within adjacency_gap.
-
-    Two windows are merged when the gap between them is ≤ adjacency_gap messages,
-    preventing redundant context blocks from nearby hits.  The max score of all
-    constituent hits is propagated to the merged range.
-    """
-    if not ranges:
-        return []
-    merged: list[tuple[int, int, float]] = [ranges[0]]
-    for start, end, score in ranges[1:]:
-        prev_start, prev_end, prev_score = merged[-1]
-        if start <= prev_end + adjacency_gap:
-            # Overlapping or close — extend the existing range
-            merged[-1] = (prev_start, max(prev_end, end), max(prev_score, score))
-        else:
-            merged.append((start, end, score))
-    return merged
-
-
-def expand_hits_with_context(
-    workspace_id: str,
-    hits: list[dict[str, Any]],
-    *,
-    window_before: int = 3,
-    window_after: int = 4,
-    max_blocks: int = 5,
-) -> list[list[dict[str, Any]]]:
-    """Expand hits into conversation blocks: the best ``max_blocks``, in chronological order.
-
-    Each block is a list of ``{speaker, timestamp, text, is_hit}``. Windows that overlap or
-    nearly touch are merged. Returns [] when export.txt is missing or no hit resolves.
-    """
-    if not hits:
-        return []
-    try:
-        timeline = workspace_service.load_export_timeline(workspace_id)
-    except FileNotFoundError:
-        return []
-
-    index_by_id = {msg.id: idx for idx, msg in enumerate(timeline)}
-    centers = {
-        index_by_id[h["message_id"]]: float(h.get("score") or 0)
-        for h in hits
-        if h["message_id"] in index_by_id
-    }
-    if len(centers) < len(hits):
-        logger.warning("%d hits missing from timeline; reindex needed", len(hits) - len(centers))
-
-    windows = [
-        (max(0, c - window_before), min(len(timeline), c + window_after + 1), score)
-        for c, score in sorted(centers.items())
-    ]
-    best = sorted(_merge_window_ranges(windows), key=lambda w: w[2], reverse=True)[:max_blocks]
-
-    blocks: list[list[dict[str, Any]]] = []
-    for start, end, _score in sorted(best):
-        block = [
-            {
-                "speaker": timeline[idx].sender,
-                "timestamp": timeline[idx].timestamp.strftime("%d %b %Y %H:%M"),
-                "text": timeline[idx].text,
-                "is_hit": idx in centers,
-            }
-            for idx in range(start, end)
-            if not is_noise_message(timeline[idx])
-        ]
-        if block:
-            blocks.append(block)
-    return blocks
-
-
-def expand_to_turn_windows(
-    workspace_id: str,
-    hits: list[dict[str, Any]],
-    *,
-    window_before: int = 3,
-    window_after: int = 4,
-    max_blocks: int = 5,
-) -> list[str]:
-    """Same blocks as text, one dated line per message, for the persona prompt."""
-    blocks = expand_hits_with_context(
-        workspace_id,
-        hits,
-        window_before=window_before,
-        window_after=window_after,
-        max_blocks=max_blocks,
-    )
-    return [
-        "\n".join(f"[{m['timestamp']}] {m['speaker']}: {m['text']}" for m in block)
-        for block in blocks
-    ]

@@ -30,7 +30,8 @@ from app.services.parser.whatsapp import (
     non_system_messages,
     parse_whatsapp_export,
 )
-from app.services.rate_limit import GeminiRateLimiter, estimate_tokens
+from app.services.rate_limit import estimate_tokens
+from app.services.rate_limit import rate_limiter as _rate_limiter
 import asyncio
 from datetime import datetime, timezone
 import json
@@ -44,11 +45,6 @@ from typing import Any
 import uuid
 
 logger = logging.getLogger("chatmemory.workspace")
-
-# Shared rate limiter for all build-time Gemini calls in this module.
-# Persona builds run behind the GPU mutex (one at a time), so this limiter
-# mainly guards against multi-call bursts within a single build run.
-_rate_limiter = GeminiRateLimiter(max_rpm=14, max_tpm=100_000)
 
 # Module-level timeline cache keyed by workspace_id → (mtime, messages).
 # Avoids re-parsing large export.txt files (100k+ messages) on every Q&A

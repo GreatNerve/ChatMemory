@@ -5,9 +5,9 @@ Uses a simple sliding-window reset: when a limit is exceeded, sleeps until
 the current 60-second window expires, then resets counters.
 
 Usage (sync, workspace.py context):
-    _rate_limiter.acquire(estimated_tokens)
+    rate_limiter.acquire(estimated_tokens)
     result = gemini_service.chat(...)
-    _rate_limiter.record(estimated_tokens)
+    rate_limiter.record(estimated_tokens)
 """
 
 from __future__ import annotations
@@ -94,4 +94,4 @@ class GeminiRateLimiter:
 
 # Module-level singleton; shared across all workspace build functions so
 # concurrent builds (if ever parallelised) respect the same quota window.
-_rate_limiter = GeminiRateLimiter(max_rpm=14, max_tpm=100_000)
+rate_limiter = GeminiRateLimiter(max_rpm=14, max_tpm=100_000)

@@ -24,7 +24,7 @@ import statistics
 import time
 from typing import Any, Literal
 
-JUDGE_BATCH = 8
+JUDGE_BATCH = 12  # free-tier flash models allow few requests per day
 
 
 class Reply(BaseModel):

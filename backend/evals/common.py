@@ -17,7 +17,7 @@ from typing import Any, Literal
 Kind = Literal["fact", "scattered", "date", "summary", "opinion", "small_talk", "unanswerable"]
 FACTUAL: frozenset[str] = frozenset({"fact", "scattered", "date", "summary"})
 
-JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", "gemini-3.5-flash")
+JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", "gemini-3-flash-preview")
 MAX_RPM = int(os.environ.get("EVAL_RPM", "14"))
 
 
@@ -59,30 +59,33 @@ class _PacedInteractions:
 
     def __init__(self, inner: Any) -> None:
         self._inner = inner
-        self._starts: list[float] = []
+        self._starts: dict[str, list[float]] = {}  # free-tier quota is per model
         self._lock = threading.Lock()
         self.calls = 0
         self.waited = 0.0
 
-    def _pace(self) -> None:
+    def _pace(self, model: str) -> None:
         with self._lock:
             now = time.monotonic()
-            self._starts = [t for t in self._starts if now - t < 60]
-            if len(self._starts) >= MAX_RPM:
-                pause = 60.2 - (now - self._starts[0])
+            starts = [t for t in self._starts.get(model, []) if now - t < 60]
+            if len(starts) >= MAX_RPM:
+                pause = 60.5 - (now - starts[0])
                 time.sleep(pause)
                 self.waited += pause
-            self._starts.append(time.monotonic())
+            starts.append(time.monotonic())
+            self._starts[model] = starts
             self.calls += 1
 
     def create(self, **kwargs: Any) -> Any:
         for attempt in range(6):
-            self._pace()
+            self._pace(kwargs["model"])
             started = time.monotonic()
             try:
                 return self._inner.create(**kwargs)
             except Exception as exc:
-                transient = re.search(r"429|quota|exhausted|50[0234]|overloaded", str(exc), re.I)
+                transient = re.search(
+                    r"429|rate limit|quota|50[0234]|overloaded|timed out", str(exc), re.I
+                )
                 if not transient or attempt == 5:
                     raise
                 pause = min(5 * 2**attempt, 60)
@@ -93,6 +96,7 @@ class _PacedInteractions:
 
 class PacedClient:
     def __init__(self, inner: Any) -> None:
+        self._keep_open = inner  # the SDK closes its HTTP client when collected
         self.interactions = _PacedInteractions(inner.interactions)
 
 

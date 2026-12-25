@@ -42,7 +42,6 @@ export function PersonDetailPage({
   const [chatLoading, setChatLoading] = useState(false);
   // Each element is one burst bubble currently being streamed; last element is active.
   const [streamingBursts, setStreamingBursts] = useState<string[]>([]);
-  const [lastInteractionId, setLastInteractionId] = useState<string | null>(null);
   const [conversationSummary, setConversationSummary] = useState<string | null>(null);
   const [summarizeError, setSummarizeError] = useState<string | null>(null);
   const chatAbortRef = useRef<AbortController | null>(null);
@@ -116,7 +115,6 @@ export function PersonDetailPage({
       });
       setConversationSummary(result.summary);
       // Trimmed history + reset interaction chain — server-side summary carries older context.
-      setLastInteractionId(null);
       return nextHistory.slice(-KEEP_RECENT);
     } catch (err) {
       setSummarizeError(err instanceof ApiError ? err.message : "Summarization failed");
@@ -141,7 +139,6 @@ export function PersonDetailPage({
 
     // burstParts is a local mutable array so event callbacks always see latest state.
     const burstParts: string[] = [""];
-    let nextInteractionId = lastInteractionId;
     try {
       await streamPersonaChat(
         workspaceId,
@@ -149,7 +146,6 @@ export function PersonDetailPage({
         {
           message: userMsg.content,
           history: priorHistory,
-          previousInteractionId: lastInteractionId,
           conversationSummary,
         },
         (ev) => {
@@ -164,13 +160,6 @@ export function PersonDetailPage({
             burstParts[burstParts.length - 1] += ev.token;
             setStreamingBursts([...burstParts]);
           }
-          if ("done" in ev && ev.done) {
-            // Always update nextInteractionId from the done event.
-            // If interactionId is absent (Gemini didn't return one), reset to null
-            // so the next turn falls back to full-history flattening rather than
-            // referencing a stale chain ID.
-            nextInteractionId = ev.interactionId ?? null;
-          }
           if ("error" in ev && ev.error) {
             throw new ApiError(502, ev.error);
           }
@@ -181,7 +170,6 @@ export function PersonDetailPage({
       if (!completedBursts.length) {
         throw new ApiError(502, "Empty response from persona — try again");
       }
-      setLastInteractionId(nextInteractionId);
       let nextHistory: ChatMessage[] = [
         ...priorHistory,
         userMsg,

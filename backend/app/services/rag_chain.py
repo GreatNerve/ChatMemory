@@ -1,112 +1,80 @@
-"""LangChain RAG pipeline — hybrid Chroma + BM25 retrieval with LLM rerank/answer."""
+"""Grounded Q&A: plan, gather evidence, answer from it, check, cite only what was used."""
 
 from __future__ import annotations
 
-from app.core.config import get_settings
 from app.core.schemas import AskResponse, Citation
-from app.prompts.qa import qa_grounded_answer, qa_rerank_chunks, qa_rewrite_query
+from app.prompts.qa import QA_SYSTEM, qa_fix_note, qa_prompt
+from app.prompts.validation import fact_check_prompt
+from app.services import evidence as evidence_service
 from app.services import gemini as gemini_service
-from app.services.langchain_llm import get_chat_model, uses_gemini
-from app.services.rerank_utils import parse_rerank_scores
-from app.services.retrieval import expand_hits_with_context, hybrid_search
-from langchain_core.messages import HumanMessage, SystemMessage
+from app.services import workspace as workspace_service
+from app.services.guardrails import find_issues
+from app.services.retrieval import hybrid_search
 import logging
-from typing import Any
+from pydantic import BaseModel, Field
+from typing import Literal
 
 logger = logging.getLogger("chatmemory.rag")
 
-
-def _llm_text(messages: list[SystemMessage | HumanMessage], *, temperature: float) -> str:
-    llm = get_chat_model(temperature=temperature)
-    result = llm.invoke(messages)
-    content = result.content
-    return content if isinstance(content, str) else str(content)
+_NOT_FOUND = "The chat does not answer this."
 
 
-def rewrite_query(question: str) -> list[str]:
-    """Return 1-3 search queries covering different phrasings and language variants.
+class QaAnswer(BaseModel):
+    status: Literal["answered", "partial", "not_found"]
+    evidence_ids: list[str] = Field(default_factory=list)
+    answer: str
 
-    The prompt asks the LLM for one query per line.  We split on newlines,
-    strip empty lines, and cap at 3 to prevent runaway output.  Falls back to
-    the original question when the LLM returns nothing usable.
-    """
-    system_text, user_text = qa_rewrite_query(question)
-    raw = _llm_text(
-        [SystemMessage(content=system_text), HumanMessage(content=user_text)],
-        temperature=0.2,
+
+class _FactCheck(BaseModel):
+    unsupported_claims: list[str]
+
+
+def _issues(
+    draft: QaAnswer, question: str, evidence: list[evidence_service.Evidence], members: list[str]
+) -> list[str]:
+    issues = find_issues(
+        draft.answer,
+        answerability="supported" if draft.status == "answered" else "partial",
+        evidence_ids=draft.evidence_ids,
+        evidence=evidence,
+        conversation=question,
+        members=members,
     )
-    queries = [q.strip() for q in raw.splitlines() if q.strip()]
-    return queries[:3] if queries else [question]
-
-
-def rerank_chunks(question: str, chunks: list[dict[str, Any]], top_k: int) -> list[dict[str, Any]]:
-    if not chunks:
+    if issues:
+        return issues
+    rendered = "\n\n".join(e.render() for e in evidence)
+    try:
+        return gemini_service.generate_structured(
+            fact_check_prompt(draft.answer, rendered, question, ""),
+            _FactCheck,
+            temperature=0.0,
+            fast=True,
+        ).unsupported_claims
+    except gemini_service.GeminiError as exc:
+        # The deterministic checks already passed; do not lose the answer over this.
+        logger.warning("Fact check unavailable: %s", exc)
         return []
-    numbered = []
-    for i, c in enumerate(chunks, start=1):
-        numbered.append(f"[{i}] ({c['speaker']}, {c['timestamp']}): {c['snippet'][:300]}")
-    prompt = qa_rerank_chunks(question, "\n".join(numbered))
-    raw = _llm_text([HumanMessage(content=prompt)], temperature=0)
-    score_by_id = parse_rerank_scores(raw, len(chunks))
-    if not score_by_id:
-        logger.warning("Rerank JSON unusable; falling back to retrieval order")
-        return chunks[:top_k]
-
-    ranked = []
-    for i, c in enumerate(chunks, start=1):
-        c2 = dict(c)
-        c2["score"] = score_by_id.get(i, c.get("score", 0))
-        ranked.append(c2)
-    ranked.sort(key=lambda x: x["score"], reverse=True)
-    return ranked[:top_k]
 
 
-def _format_context_blocks(blocks: list[list[dict[str, Any]]]) -> str:
-    """Format structured context blocks into a readable string for the LLM.
-
-    The directly-matched message is prefixed with '>>>' so Gemini can see which
-    message triggered the retrieval, while surrounding context is indented normally.
-
-    Example output:
-        [Context around match]
-        Alice (2024-03-15 21:30): oblivion kab release hua?
-        >>> Dheeraj (2024-03-15 21:31): March 28 hai bhai
-        Manas (2024-03-15 21:32): pre order kr le abhi
-    """
-    parts: list[str] = []
-    for block in blocks:
-        lines: list[str] = []
-        for msg in block:
-            prefix = ">>> " if msg.get("is_hit") else "    "
-            lines.append(f"{prefix}{msg['speaker']} ({msg['timestamp']}): {msg['text']}")
-        parts.append("[Context around match]\n" + "\n".join(lines))
-    return "\n\n".join(parts)
-
-
-def grounded_answer(
+def _near_misses(
+    workspace_id: str,
     question: str,
-    chunks: list[dict[str, Any]],
-    *,
-    context_blocks: list[list[dict[str, Any]]] | None = None,
-) -> str:
-    """Generate a grounded answer from the chat context.
-
-    When ``context_blocks`` is provided (expanded window context from
-    ``expand_hits_with_context``), they are formatted with ``>>>`` hit markers
-    so the model can see the conversation around each matched message.
-    Falls back to raw snippets when context expansion was unavailable.
-    """
-    if context_blocks:
-        context = _format_context_blocks(context_blocks)
-    else:
-        context = "\n\n".join(
-            f"- {c['speaker']} ({c['timestamp']}): {c['snippet']}" for c in chunks
-        )
-    system_text, user_text = qa_grounded_answer(question, context)
-    return _llm_text(
-        [SystemMessage(content=system_text), HumanMessage(content=user_text)],
-        temperature=0.3,
+    speaker: str | None,
+    date_from: str | None,
+    date_to: str | None,
+) -> list[Citation]:
+    hits = hybrid_search(
+        workspace_id, [question], 3, speaker=speaker, date_from=date_from, date_to=date_to
     )
+    return [
+        Citation(
+            message_id=h["message_id"],
+            speaker=h["speaker"],
+            timestamp=h["timestamp"],
+            snippet=h["snippet"],
+        )
+        for h in hits[:3]
+    ]
 
 
 def run_qa_pipeline(
@@ -117,90 +85,45 @@ def run_qa_pipeline(
     date_from: str | None = None,
     date_to: str | None = None,
 ) -> AskResponse:
-    if not uses_gemini():
-        _, err = gemini_service.config_status()
-        raise gemini_service.GeminiNotConfiguredError(
-            err or "GEMINI_API_KEY is not set in backend/.env"
-        )
+    configured, err = gemini_service.config_status()
+    if not configured:
+        raise gemini_service.GeminiNotConfiguredError(err)
 
-    settings = get_settings()
+    plan = evidence_service.plan_query(workspace_id, question, [])
+    # Filters the user set win over dates the planner inferred.
+    if date_from or date_to:
+        plan = plan.model_copy(update={"date_from": date_from, "date_to": date_to})
+    evidence = evidence_service.gather(workspace_id, plan, speaker=speaker)
 
-    # Generate 2-3 phrasings covering Hinglish/English variants for cross-language recall.
-    queries = rewrite_query(question)
-    is_multi = len(queries) > 1
-    logger.info("Q&A multi-query (%d): %s (ws=%s)", len(queries), queries, workspace_id[:8])
-
-    candidates = hybrid_search(
-        workspace_id,
-        [question, *queries],
-        settings.qa_semantic_top_k,
-        speaker=speaker,
-        date_from=date_from,
-        date_to=date_to,
-    )[: settings.qa_rerank_candidates]
-
-    ranked = rerank_chunks(question, candidates, settings.qa_rerank_top_k)
-
-    # Lower grade threshold on the multi-query path so cross-language matches that
-    # individually score just below 0.6 are not discarded at grading.
-    grade_threshold = (
-        settings.qa_multi_query_grade_threshold if is_multi else settings.qa_grade_threshold
-    )
-
-    passing = [chunk for chunk in ranked if chunk.get("score", 0) >= grade_threshold]
-    if len(passing) < settings.qa_min_passing_chunks:
-        near = [
-            Citation(
-                message_id=chunk["message_id"],
-                speaker=chunk["speaker"],
-                timestamp=chunk["timestamp"],
-                snippet=chunk["snippet"],
-                score=chunk.get("score"),
+    draft = QaAnswer(status="not_found", answer=_NOT_FOUND)
+    if evidence:
+        timeline = workspace_service.load_export_timeline(workspace_id)
+        members = sorted({m.sender for m in timeline})
+        prompt = qa_prompt(question, "\n\n".join(e.render() for e in evidence))
+        draft = gemini_service.generate_structured(prompt, QaAnswer, system=QA_SYSTEM)
+        issues = _issues(draft, question, evidence, members) if draft.status != "not_found" else []
+        if issues:
+            logger.info("Q&A draft rejected: %s", issues)
+            draft = gemini_service.generate_structured(
+                prompt + qa_fix_note(issues), QaAnswer, system=QA_SYSTEM
             )
-            for chunk in ranked[:3]
-        ]
+            if draft.status != "not_found" and _issues(draft, question, evidence, members):
+                draft = QaAnswer(status="not_found", answer=_NOT_FOUND)
+
+    if draft.status == "not_found":
         return AskResponse(
             status="not_found",
-            answer=None,
-            reason="No sufficiently relevant messages in this chat.",
-            near_misses=near,
+            reason=draft.answer,
+            near_misses=_near_misses(workspace_id, question, speaker, date_from, date_to),
         )
-
-    # Expand each passing hit with surrounding messages so Gemini sees the full
-    # conversation thread — the answer often lives in the message after the match.
-    context_blocks = expand_hits_with_context(
-        workspace_id,
-        passing,
-        window_before=settings.qa_context_window_before,
-        window_after=settings.qa_context_window_after,
-        max_blocks=len(passing),
-    )
-    if context_blocks:
-        logger.info(
-            "Q&A context expansion: %d hits → %d blocks (ws=%s)",
-            len(passing),
-            len(context_blocks),
-            workspace_id[:8],
-        )
-    else:
-        logger.debug(
-            "Q&A context expansion unavailable; using raw snippets (ws=%s)", workspace_id[:8]
-        )
-
-    # Use the original question (preserves Hinglish tone) for the grounded answer.
-    answer = grounded_answer(question, passing, context_blocks=context_blocks or None)
+    by_id = {m.id: m for m in workspace_service.load_export_timeline(workspace_id)}
     citations = [
         Citation(
-            message_id=chunk["message_id"],
-            speaker=chunk["speaker"],
-            timestamp=chunk["timestamp"],
-            snippet=chunk["snippet"],
-            score=chunk.get("score"),
+            message_id=mid,
+            speaker=by_id[mid].sender,
+            timestamp=by_id[mid].timestamp.isoformat(),
+            snippet=by_id[mid].text[:500],
         )
-        for chunk in passing
+        for mid in evidence_service.resolve_message_ids(draft.evidence_ids, evidence)
     ]
-    return AskResponse(status="answered", answer=answer, citations=citations)
-
-
-# Alias for import checks / docs
-run_rag = run_qa_pipeline
+    return AskResponse(status=draft.status, answer=draft.answer, citations=citations)

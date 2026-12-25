@@ -29,7 +29,9 @@ def test_warmup_gemini_client_creates_singleton(monkeypatch):
     with patch("app.services.gemini.genai.Client") as client_cls:
         client_cls.return_value = MagicMock()
         assert gemini_service.warmup_gemini_client() is True
-        client_cls.assert_called_once_with(api_key="test-key")
+        client_cls.assert_called_once_with(
+            api_key="test-key", http_options={"timeout": gemini_service._TIMEOUT_MS}
+        )
         assert gemini_service.warmup_gemini_client() is True
         client_cls.assert_called_once()
 

@@ -8,9 +8,13 @@ from google import genai
 from google.genai import errors as genai_errors
 import logging
 import os
-from typing import Any
+from pydantic import BaseModel, ValidationError
+from typing import Any, NoReturn
 
 logger = logging.getLogger("chatmemory.gemini")
+
+# A stuck request must fail visibly instead of leaving the chat "typing" forever.
+_TIMEOUT_MS = 60_000
 
 GEMINI_MODEL_TAG = "gemini"
 
@@ -53,6 +57,10 @@ def config_status() -> tuple[bool, str | None]:
     )
 
 
+def _new_client(api_key: str) -> genai.Client:
+    return genai.Client(api_key=api_key, http_options={"timeout": _TIMEOUT_MS})
+
+
 def warmup_gemini_client() -> bool:
     """Create genai.Client once at startup when API key is configured."""
     global _cached_client
@@ -61,7 +69,7 @@ def warmup_gemini_client() -> bool:
     if _cached_client is not None:
         return True
     try:
-        _cached_client = genai.Client(api_key=_resolve_api_key())
+        _cached_client = _new_client(_resolve_api_key())
         logger.info("Gemini client ready")
         return True
     except Exception as exc:
@@ -82,7 +90,7 @@ def _genai_client() -> genai.Client:
     global _cached_client
     if _cached_client is not None:
         return _cached_client
-    _cached_client = genai.Client(api_key=_require_configured())
+    _cached_client = _new_client(_require_configured())
     return _cached_client
 
 
@@ -169,7 +177,7 @@ def _extract_output_text(interaction: Any) -> str:
     raise GeminiError("Gemini returned no output text")
 
 
-def _raise_from_genai_error(exc: Exception) -> None:
+def _raise_from_genai_error(exc: Exception) -> NoReturn:
     message = getattr(exc, "message", None) or str(exc)
     raise GeminiError(message) from exc
 
@@ -185,6 +193,8 @@ def _interaction_kwargs(
     kwargs: dict[str, Any] = {
         "model": settings.gemini_model,
         "input": input_value,
+        # Do not leave private chats stored at Google; only a chained call needs it.
+        "store": bool(previous_interaction_id),
         "generation_config": {
             "temperature": temperature,
             "thinking_level": "minimal",
@@ -226,6 +236,44 @@ def chat(
     if interaction_id and interaction_id_out is not None:
         interaction_id_out.append(interaction_id)
     return _extract_output_text(interaction)
+
+
+def generate_structured[T: BaseModel](
+    prompt: str,
+    schema: type[T],
+    *,
+    system: str | None = None,
+    temperature: float = 0.2,
+    fast: bool = False,
+) -> T:
+    """One stateless call whose reply is validated against ``schema``.
+
+    ``fast`` uses GEMINI_FAST_MODEL, for planning and checking rather than writing.
+    """
+    settings = get_settings()
+    kwargs: dict[str, Any] = {
+        "model": settings.gemini_fast_model if fast else settings.gemini_model,
+        "input": prompt,
+        "store": False,
+        "generation_config": {"temperature": temperature, "thinking_level": "minimal"},
+        "response_format": {
+            "type": "text",
+            "mime_type": "application/json",
+            "schema": schema.model_json_schema(),
+        },
+    }
+    if system:
+        kwargs["system_instruction"] = system
+    try:
+        interaction = _genai_client().interactions.create(**kwargs)
+    except GeminiError:
+        raise
+    except Exception as exc:  # SDK raises several unrelated types, including timeouts
+        _raise_from_genai_error(exc)
+    try:
+        return schema.model_validate_json(_extract_output_text(interaction))
+    except ValidationError as exc:
+        raise GeminiError(f"Gemini returned malformed {schema.__name__}") from exc
 
 
 def chat_stream(

@@ -17,6 +17,8 @@ class Settings(BaseSettings):
 
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash"
+    # Query planning and fact checks. A separate model also has a separate free-tier quota.
+    gemini_fast_model: str = "gemini-3.5-flash-lite"
 
     api_host: str = "0.0.0.0"
     api_port: int = 8000
@@ -26,25 +28,15 @@ class Settings(BaseSettings):
     lora_min_messages: int = 200
     lora_thin_min_messages: int = 50
 
-    qa_semantic_top_k: int = 20
-    qa_rerank_candidates: int = 40
-    qa_rerank_top_k: int = 8
-    qa_grade_threshold: float = 0.6
-    # Lower threshold used when 2+ query variants are generated (cross-language path).
-    # A chunk found by multiple phrasings is likely relevant even if individual scores
-    # fall below the standard 0.6 cutoff.
-    qa_multi_query_grade_threshold: float = 0.45
-    qa_min_passing_chunks: int = 2
-    # Context window expansion for Q&A: how many messages to include before/after each matched hit.
-    # More messages after than before — the answer typically follows the question in chat.
-    qa_context_window_before: int = 3
-    qa_context_window_after: int = 4
+    # Persona profile share of the system prompt; least important sections drop first.
+    persona_profile_token_budget: int = 4000
 
-    persona_retrieve_top_k: int = 8
-    persona_memory_window_before: int = 3
-    # Bumped from 2 → 4 so Q&A replies that follow the hit are captured.
-    persona_memory_window_after: int = 4
-    persona_memory_max_blocks: int = 5
+    # Shared evidence step (Q&A + persona chat)
+    rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    evidence_pool: int = 30  # hits per index and query
+    evidence_rerank_pool: int = 40  # fused candidates sent to the reranker
+    evidence_top_k: int = 8
+    evidence_min_score: float = 0.05
 
     embed_batch_size: int = 32
     embed_device: str = "auto"  # auto | cuda | cpu

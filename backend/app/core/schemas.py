@@ -208,7 +208,7 @@ class AskRequest(ApiModel):
 
 
 class AskResponse(ApiModel):
-    status: Literal["answered", "not_found"]
+    status: Literal["answered", "partial", "not_found"]
     answer: str | None = None
     reason: str | None = None
     citations: list[Citation] = Field(default_factory=list)
@@ -229,7 +229,6 @@ class ChatMessage(ApiModel):
 class PersonaChatRequest(ApiModel):
     message: str
     history: list[ChatMessage] = Field(default_factory=list)
-    previous_interaction_id: str | None = None
     conversation_summary: str | None = None
 
 
@@ -244,25 +243,20 @@ class PersonaSummarizeResponse(ApiModel):
 
 
 class PersonaChatDebugMeta(ApiModel):
-    """Routing + retrieval debug data emitted with each persona reply.
+    """How a persona reply was grounded, for the thinking panel."""
 
-    All fields are optional — callers must handle absent keys gracefully
-    (debug data may be absent on error paths or legacy non-graph calls).
-    """
-
-    route: str | None = None              # "casual" | "memory" | "ambiguous"
-    needs_history: bool | None = None
-    needs_rewrite: bool | None = None
-    rewritten_query: str | None = None    # standalone query used for retrieval
-    search_queries: list[str] | None = None  # all queries sent to BM25/Chroma
-    blocks_retrieved: int | None = None   # number of memory blocks injected
+    intent: Literal["small_talk", "opinion", "fact", "summary"]
+    answerability: Literal["supported", "partial", "none", "not_factual"]
+    search_queries: list[str] | None = None
+    evidence_count: int = 0
+    attempts: int = 1
+    source_message_ids: list[str] = Field(default_factory=list)
 
 
 class PersonaChatResponse(ApiModel):
     reply: str
     model: str
-    interaction_id: str | None = None
-    debug_meta: PersonaChatDebugMeta | None = None
+    debug_meta: PersonaChatDebugMeta
 
 
 class JobSnapshot(ApiModel):
