@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.core.config import get_settings
 from app.core.schemas import AskResponse, Citation
 from app.prompts.qa import QA_SYSTEM, qa_fix_note, qa_prompt
 from app.prompts.validation import fact_check_prompt
@@ -40,7 +41,7 @@ def _issues(
         conversation=question,
         members=members,
     )
-    if issues:
+    if issues or not get_settings().model_fact_check_enabled:
         return issues
     rendered = "\n\n".join(e.render() for e in evidence)
     try:

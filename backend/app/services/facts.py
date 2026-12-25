@@ -14,8 +14,8 @@ from pydantic import BaseModel, TypeAdapter
 
 logger = logging.getLogger("chatmemory.facts")
 
-# Enough context to link messages, small enough that the model keeps line numbers straight.
-BATCH_MESSAGES = 150
+# Large batches keep the number of paid calls low.
+BATCH_MESSAGES = 400
 
 
 class FactCard(BaseModel):

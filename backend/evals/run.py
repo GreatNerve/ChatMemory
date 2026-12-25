@@ -1,14 +1,13 @@
 """Run the eval set through Ask and persona chat, judge the replies, print metrics.
 
-Usage: python -m evals.run <workspace_id> <label> [--limit N]
+Usage: python -m evals.run <workspace_id> <label> [--limit N] --yes
 """
 
 from __future__ import annotations
 
 from app.services import embed, persona_chat, rag_chain
-from app.services.workspace import get_person
+from app.services.workspace import get_person, load_export_timeline
 import argparse
-from collections.abc import Callable
 from evals.common import (
     FACTUAL,
     EvalQuestion,
@@ -19,10 +18,11 @@ from evals.common import (
     load_corpus,
     load_eval_set,
 )
+from pathlib import Path
 from pydantic import BaseModel
 import statistics
 import time
-from typing import Any, Literal
+from typing import Literal
 
 JUDGE_BATCH = 12  # free-tier flash models allow few requests per day
 
@@ -81,24 +81,12 @@ def _run_ask(workspace_id: str, question: EvalQuestion) -> tuple[str, str]:
     return result.answer or f"[{result.status}] {result.reason}", context
 
 
-def _persona_runner(workspace_id: str, person_id: str) -> Callable[[EvalQuestion], tuple[str, str]]:
-    captured: list[str] = []
-    inner = persona_chat.run_persona_context
-
-    def capture(*args: Any, **kwargs: Any) -> Any:
-        state = inner(*args, **kwargs)
-        captured.append("\n---\n".join(state.get("memory_blocks") or []))
-        return state
-
-    persona_chat.run_persona_context = capture
-
-    def run(question: EvalQuestion) -> tuple[str, str]:
-        captured.clear()
-        person = get_person(workspace_id, person_id)
-        reply = persona_chat.reply(workspace_id, person, [], question.persona_question)
-        return reply[0], captured[-1] if captured else ""
-
-    return run
+def _run_persona(workspace_id: str, person_id: str, question: EvalQuestion) -> tuple[str, str]:
+    person = get_person(workspace_id, person_id)
+    messages, meta = persona_chat.run_turn(workspace_id, person, [], question.persona_question)
+    timeline = {m.id: m for m in load_export_timeline(workspace_id)}
+    used = [timeline[mid] for mid in meta.source_message_ids]
+    return " ".join(messages), "\n".join(f"{m.sender}: {m.text}" for m in used)
 
 
 def _judge(
@@ -151,13 +139,21 @@ def _report(rows: list[tuple[Reply, Verdict]], path: str) -> dict[str, str]:
     return report
 
 
-def main(workspace_id: str, label: str, limit: int | None) -> None:
+def _estimated_calls(questions: list[EvalQuestion]) -> int:
+    """Persona and Ask use about 3 calls each; judging adds one per batch."""
+    runs = len(questions) + sum(q.kind in FACTUAL or q.kind == "unanswerable" for q in questions)
+    return 3 * runs + -(-runs // JUDGE_BATCH)
+
+
+def main(workspace_id: str, label: str, limit: int | None, confirmed: bool) -> None:
+    estimate = _estimated_calls(load_eval_set(workspace_id).questions[:limit])
+    if not confirmed:
+        raise SystemExit(f"This makes about {estimate} Gemini calls. Add --yes to run it.")
     paced = install_paced_client()
     embed._ensure_local_model()  # noqa: SLF001
     eval_set = load_eval_set(workspace_id)
     corpus = load_corpus(workspace_id)
     selected = eval_set.questions[:limit]
-    run_persona = _persona_runner(workspace_id, eval_set.person_id)
 
     replies: list[Reply] = []
     for number, question in enumerate(selected, start=1):
@@ -169,7 +165,7 @@ def main(workspace_id: str, label: str, limit: int | None) -> None:
         for path, prompt in paths:
             calls, waited, started = paced.calls, paced.waited, time.monotonic()
             if path == "persona":
-                text, context = run_persona(question)
+                text, context = _run_persona(workspace_id, eval_set.person_id, question)
             else:
                 text, context = _run_ask(workspace_id, question)
             elapsed = time.monotonic() - started - (paced.waited - waited)
@@ -214,7 +210,7 @@ def main(workspace_id: str, label: str, limit: int | None) -> None:
 class _Raw(BaseModel):
     replies: list[Reply]
 
-    def save(self, path: Any) -> None:
+    def save(self, path: Path) -> None:
         path.write_text(self.model_dump_json(indent=2), encoding="utf-8")
 
 
@@ -233,5 +229,6 @@ if __name__ == "__main__":
     parser.add_argument("workspace_id")
     parser.add_argument("label")
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--yes", action="store_true", help="accept the Gemini calls this makes")
     args = parser.parse_args()
-    main(args.workspace_id, args.label, args.limit)
+    main(args.workspace_id, args.label, args.limit, args.yes)

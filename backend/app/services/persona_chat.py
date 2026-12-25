@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.core.config import get_settings
 from app.core.schemas import PersonaChatDebugMeta, PersonDetail
-from app.graphs.persona_chat import PersonaState, StageSink, run_persona_turn
+from app.graphs.persona_chat import PersonaInput, StageSink, run_persona_turn
 from app.prompts.persona_chat import (
     conversation_partner_block,
     linguistic_style_rules_block,
@@ -344,7 +344,7 @@ def _initial_state(
     history: list[dict[str, str]],
     message: str,
     conversation_summary: str | None,
-) -> PersonaState:
+) -> PersonaInput:
     timeline = workspace_service.load_export_timeline(workspace_id)
     dates = (
         f"Today is {datetime.now():%d %b %Y}. The chat archive covers "
@@ -391,11 +391,11 @@ def run_turn(
 ) -> tuple[list[str], PersonaChatDebugMeta]:
     """One persona turn: the reply as 1-3 messages, plus how it was grounded."""
     _require_gemini_persona(person)
-    state = run_persona_turn(
+    turn = run_persona_turn(
         _initial_state(workspace_id, person, history, user_message, conversation_summary),
         on_stage,
     )
-    answer, evidence = state["answer"], state["evidence"]
+    answer, evidence = turn.answer, turn.evidence
     usual = usual_reply_seconds(
         workspace_service.load_export_timeline(workspace_id),
         person.display_name,
@@ -403,11 +403,11 @@ def run_turn(
         is_question="?" in user_message,
     )
     meta = PersonaChatDebugMeta(
-        intent=state["plan"].intent,
+        intent=turn.plan.intent,
         answerability=answer.answerability,
-        search_queries=state["plan"].queries or None,
+        search_queries=turn.plan.queries or None,
         evidence_count=len(evidence),
-        attempts=state["attempts"],
+        attempts=turn.attempts,
         source_message_ids=resolve_message_ids(answer.evidence_ids, evidence),
         usual_reply_seconds=usual,
         usual_reply_label=format_seconds(usual),

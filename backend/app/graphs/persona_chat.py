@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from app.core.config import get_settings
 from app.prompts.persona_chat import persona_turn_prompt
 from app.prompts.validation import fact_check_prompt
 from app.services import evidence as evidence_service
@@ -41,8 +42,7 @@ class FactCheck(BaseModel):
     unsupported_claims: list[str]
 
 
-class PersonaState(TypedDict, total=False):
-    # Inputs
+class PersonaInput(TypedDict):
     workspace_id: str
     person_name: str
     system: str
@@ -52,11 +52,24 @@ class PersonaState(TypedDict, total=False):
     message: str
     history: list[dict[str, str]]
     summary: str
-    # Produced by nodes
+
+
+class PersonaState(PersonaInput):
+    """Inputs plus what the nodes fill in, in pipeline order."""
+
     plan: QueryPlan
     evidence: list[Evidence]
     answer: PersonaAnswer
     issues: list[str]
+    attempts: int
+
+
+class PersonaTurn(BaseModel):
+    """The finished turn, with every field present."""
+
+    plan: QueryPlan
+    evidence: list[Evidence]
+    answer: PersonaAnswer
     attempts: int
 
 
@@ -80,7 +93,7 @@ def _conversation(state: PersonaState) -> str:
     return "\n".join(lines)
 
 
-def _plan(state: PersonaState, config: RunnableConfig) -> PersonaState:
+def _plan(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
     started = time.perf_counter()
     _stage(config, "plan")
     if is_small_talk(state["message"]):
@@ -97,7 +110,7 @@ def _after_plan(state: PersonaState) -> str:
     return "generate" if state["plan"].intent == "small_talk" else "retrieve"
 
 
-def _retrieve(state: PersonaState, config: RunnableConfig) -> PersonaState:
+def _retrieve(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
     started = time.perf_counter()
     _stage(config, "retrieve")
     evidence = evidence_service.gather(state["workspace_id"], state["plan"])
@@ -115,7 +128,7 @@ def _retrieve(state: PersonaState, config: RunnableConfig) -> PersonaState:
     return {"evidence": evidence}
 
 
-def _generate(state: PersonaState, config: RunnableConfig) -> PersonaState:
+def _generate(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
     started = time.perf_counter()
     _stage(config, "generate")
     prompt = persona_turn_prompt(
@@ -143,7 +156,7 @@ def _generate(state: PersonaState, config: RunnableConfig) -> PersonaState:
     return {"answer": answer, "attempts": state["attempts"] + 1}
 
 
-def _check(state: PersonaState, config: RunnableConfig) -> PersonaState:
+def _check(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
     answer = state["answer"]
     answerability = answer.answerability
     if answerability == "not_factual":
@@ -161,7 +174,7 @@ def _check(state: PersonaState, config: RunnableConfig) -> PersonaState:
         conversation=f"{conversation}\n{state['background']}",
         members=state["members"],
     )
-    if not issues:
+    if not issues and get_settings().model_fact_check_enabled:
         try:
             issues = gemini_service.generate_structured(
                 fact_check_prompt(
@@ -187,7 +200,7 @@ def _after_check(state: PersonaState) -> str:
     return "generate" if state["attempts"] < 2 else "decline"
 
 
-def _decline(state: PersonaState, config: RunnableConfig) -> PersonaState:
+def _decline(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
     """Two drafts failed the checks: say so plainly in the person's own words."""
     logger.warning("Declining after failed checks: %s", state["issues"])
     text = unknown_reply(state["own_messages"])
@@ -197,7 +210,7 @@ def _decline(state: PersonaState, config: RunnableConfig) -> PersonaState:
 
 @lru_cache(maxsize=1)
 def _graph() -> CompiledStateGraph:
-    graph = StateGraph(PersonaState)
+    graph = StateGraph(PersonaState, input_schema=PersonaInput)
     graph.add_node("plan", _plan)
     graph.add_node("retrieve", _retrieve)
     graph.add_node("generate", _generate)
@@ -212,6 +225,6 @@ def _graph() -> CompiledStateGraph:
     return graph.compile()
 
 
-def run_persona_turn(state: PersonaState, on_stage: StageSink | None = None) -> PersonaState:
-    result: Any = _graph().invoke(state, {"configurable": {"on_stage": on_stage}})
-    return result
+def run_persona_turn(state: PersonaInput, on_stage: StageSink | None = None) -> PersonaTurn:
+    result = _graph().invoke(state, {"configurable": {"on_stage": on_stage}})
+    return PersonaTurn.model_validate(result)

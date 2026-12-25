@@ -34,9 +34,13 @@ class Settings(BaseSettings):
     # Shared evidence step (Q&A + persona chat)
     rerank_model: str = "BAAI/bge-reranker-v2-m3"
     evidence_pool: int = 30  # hits per index and query
-    evidence_rerank_pool: int = 40  # fused candidates sent to the reranker
+    evidence_rerank_pool: int = 80  # fused candidates sent to the reranker
     evidence_top_k: int = 8
     evidence_min_score: float = 0.05
+    # Both spend extra Gemini calls. Fact extraction: one call per 400 messages per index.
+    fact_extraction_enabled: bool = False
+    # One fast-model call per factual reply, on top of the free rule-based checks.
+    model_fact_check_enabled: bool = True
 
     embed_batch_size: int = 32
     embed_device: str = "auto"  # auto | cuda | cpu

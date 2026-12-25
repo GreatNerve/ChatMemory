@@ -57,31 +57,31 @@ def run(monkeypatch):
 
 def test_supported_answer_passes_first_time(run):
     state, prompts = run([_answer("12 july ko")])
-    assert state["answer"].text == "12 july ko"
+    assert state.answer.text == "12 july ko"
     assert len(prompts) == 1
 
 
 def test_stalling_draft_is_rewritten_with_the_reason(run):
     state, prompts = run([_answer("yaad nhi yr"), _answer("12 july ko live hui")])
-    assert state["answer"].text == "12 july ko live hui"
+    assert state.answer.text == "12 july ko live hui"
     assert "dodge" in prompts[1]
 
 
 def test_two_bad_drafts_end_in_a_plain_dont_know(run):
     state, prompts = run([_answer("15 july"), _answer("16 july")])
     assert len(prompts) == 2
-    assert state["answer"].answerability == "none"
-    assert state["answer"].text == "mujhe nhi pata"
+    assert state.answer.answerability == "none"
+    assert state.answer.text == "mujhe nhi pata"
 
 
 def test_small_talk_skips_planning_and_search(run, monkeypatch):
     monkeypatch.setattr(graph, "is_small_talk", lambda _m: True)
     state, _ = run([_answer("hn bol", "not_factual", ())], message="hi")
-    assert state["evidence"] == []
-    assert state["answer"].text == "hn bol"
+    assert state.evidence == []
+    assert state.answer.text == "hn bol"
 
 
 def test_factual_question_cannot_skip_checks_by_relabelling(run):
     state, prompts = run([_answer("15 july ko hui", "not_factual", ()), _answer("12 july ko")])
     assert len(prompts) == 2
-    assert state["answer"].text == "12 july ko"
+    assert state.answer.text == "12 july ko"

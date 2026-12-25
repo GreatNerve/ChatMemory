@@ -296,7 +296,15 @@ POST /workspaces/{workspaceId}/ask
 
 **Response 409** if GPU mutex blocks embed.
 
-Q&A uses Google Gemini for rewrite, rerank, and answer (`GEMINI_API_KEY` required). Retrieval is local: `multilingual-e5-large` embed, Chroma semantic search, BM25 keyword merge. Synchronous (no SSE).
+`status` can also be `partial`. Gemini plans, answers and checks; search and reranking are local. Synchronous (no SSE).
+
+### Rebuild index
+
+`POST /workspaces/{workspaceId}/reindex` → 202 `{ "jobId" }`. Backs up to `data/backups/` first; keeps person ids and personas.
+
+### Set who you are
+
+`PUT /workspaces/{workspaceId}/operator` with `{ "personId": "..." }` or `null`.
 
 ---
 
@@ -367,15 +375,15 @@ POST /workspaces/{workspaceId}/people/{personId}/chat
     { "role": "user", "content": "hello" },
     { "role": "assistant", "content": "bol bhai" }
   ],
-  "previousInteractionId": "interactions/abc123",
-  "conversationSummary": "Earlier they discussed weekend plans..."
+  "conversationSummary": "Earlier they discussed weekend plans...",
+  "realisticTiming": false
 }
 ```
 
 | Field | Rule |
 |-------|------|
-| `history` | Optional multi-turn; route passes last 10 turns to the service (service may use up to 30 internally) |
-| `previousInteractionId` | Gemini Interactions API chain ID from prior reply; does **not** skip memory routing |
+| `history` | Optional multi-turn; the last 30 turns are used |
+| `realisticTiming` | Stream only: pause in proportion to their usual reply time |
 | `conversationSummary` | Rolling summary of older turns (from `/chat/summarize`); injected into system prompt |
 
 **Response 200**
@@ -384,11 +392,11 @@ POST /workspaces/{workspaceId}/people/{personId}/chat
 {
   "reply": "kuch nahi yaar, tu bata",
   "model": "gemini-3.5-flash",
-  "interactionId": "interactions/abc123"
+  "debugMeta": { "intent": "small_talk", "answerability": "not_factual", "evidenceCount": 0 }
 }
 ```
 
-Burst separators (`||`) in the model output are collapsed to spaces in this non-streaming endpoint.
+Several messages are joined with spaces in this non-streaming endpoint.
 
 **Response 400** if `personaStatus` is not `ready_model`.
 
@@ -410,11 +418,11 @@ Same request body as `/chat`.
 |---------|---------|
 | `{"status":"thinking"}` | Before Gemini call |
 | `{"token":"<text>"}` | Word-level token for current bubble |
-| `{"msgBreak":true}` | Commit bubble; start next (burst reply) |
-| `{"done":true,"interactionId":"..."}` | All bubbles complete |
+| `{"msg_break":true}` | Commit bubble; start next (burst reply) |
+| `{"type":"stage","stage":"plan\|retrieve\|generate\|check","status":"running\|done"}` | Live progress |
+| `{"done":true,"debugMeta":{...}}` | All bubbles complete |
 | `{"error":"<message>"}` | Failure |
 
-Optional **burst replies**: model may separate multiple WhatsApp-style messages with `||`. Not forced every reply.
 
 ---
 

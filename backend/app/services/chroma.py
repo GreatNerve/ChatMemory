@@ -9,6 +9,7 @@ from app.services.parser.whatsapp import Message, non_system_messages
 from functools import lru_cache
 import json
 from langchain_chroma import Chroma
+import numpy as np
 from typing import Any
 
 
@@ -82,7 +83,7 @@ def upsert_messages(
     usable = non_system_messages(messages)
     ids = [message.id for message in usable]
     documents = [message.text for message in usable]
-    metadatas: list[dict[str, Any]] = []
+    metadatas: list[Any] = []
     for message in usable:
         metadatas.append(
             {
@@ -102,7 +103,7 @@ def upsert_messages(
             ids=ids[i : i + batch],
             documents=documents[i : i + batch],
             metadatas=metadatas[i : i + batch],
-            embeddings=embeddings[i : i + batch],
+            embeddings=np.array(embeddings[i : i + batch], dtype=np.float32),
         )
     return len(usable)
 
@@ -129,7 +130,7 @@ def semantic_search(
         clauses.append({"epoch": {"$gte": start}})
     if end is not None:
         clauses.append({"epoch": {"$lte": end}})
-    where = {"$and": clauses} if len(clauses) > 1 else (clauses[0] if clauses else None)
+    where: Any = {"$and": clauses} if len(clauses) > 1 else (clauses[0] if clauses else None)
 
     # LangChain Chroma: query by precomputed embedding (ingest uses same vectors).
     pairs = store.similarity_search_by_vector_with_relevance_scores(
@@ -162,11 +163,11 @@ def messages_for_person(workspace_id: str, person_id: str) -> list[dict[str, Any
     )
     items: list[dict[str, Any]] = []
     for i, msg_id in enumerate(result.get("ids") or []):
-        meta = result["metadatas"][i] if result.get("metadatas") else {}
+        meta = (result["metadatas"] or [])[i]
         items.append(
             {
                 "message_id": msg_id,
-                "text": result["documents"][i] if result.get("documents") else "",
+                "text": (result["documents"] or [])[i],
                 "timestamp": meta.get("timestamp", ""),
             }
         )

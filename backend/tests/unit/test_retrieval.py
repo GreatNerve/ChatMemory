@@ -33,6 +33,12 @@ def test_recency_is_measured_from_the_end_of_the_chat():
     assert apply_recency(hits, "historical", end)[0]["message_id"] == "old"
 
 
+def test_neutral_questions_are_still_sorted_by_score():
+    hits = [_hit("low", 0.1, "2020-01-01T00:00:00"), _hit("high", 0.9, "2020-01-01T00:00:00")]
+    ranked = apply_recency(hits, "neutral", datetime(2020, 12, 31))
+    assert [h["message_id"] for h in ranked] == ["high", "low"]
+
+
 def test_hybrid_search_passes_filters_to_both_indexes():
     from unittest.mock import MagicMock
 

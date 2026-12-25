@@ -57,8 +57,8 @@ async def _build_side_indexes(job_id: str, workspace_id: str, needs_gpu_lock: bo
     async with _gpu(job_id, needs_gpu_lock):
         await asyncio.to_thread(index_reply_pairs, workspace_id)
 
-    if not gemini_service.is_configured():
-        _log_step(job_id, workspace_id, "facts", "skipped, no Gemini key")
+    if not (get_settings().fact_extraction_enabled and gemini_service.is_configured()):
+        _log_step(job_id, workspace_id, "facts", "skipped (FACT_EXTRACTION_ENABLED is off or no Gemini key)")
         return
     timeline = await asyncio.to_thread(workspace_service.load_export_timeline, workspace_id)
 

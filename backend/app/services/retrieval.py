@@ -28,11 +28,10 @@ def fuse_rankings(rankings: list[list[dict[str, Any]]]) -> list[dict[str, Any]]:
 def apply_recency(
     hits: list[dict[str, Any]], query_intent: str, chat_end: datetime
 ) -> list[dict[str, Any]]:
-    """Nudge ranking by age, measured from the end of the chat (exports can be old)."""
-    if query_intent not in ("current", "historical"):
-        return hits
-
+    """Sort by score, nudged by age for time-focused questions. Age is measured from the end of the chat (exports can be old)."""
     def weight(hit: dict[str, Any]) -> float:
+        if query_intent == "neutral":
+            return 1.0
         age_days = (chat_end - datetime.fromisoformat(hit["timestamp"])).days
         if query_intent == "current":
             return 1.15 if age_days <= 30 else 1.05 if age_days <= 90 else 1.0

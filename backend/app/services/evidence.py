@@ -21,6 +21,9 @@ from typing import Any, Literal
 
 logger = logging.getLogger("chatmemory.evidence")
 
+# The reranker misreads some Hinglish, so a top search hit keeps some of its lead.
+_RANK_WEIGHT = 0.3
+
 Intent = Literal["small_talk", "opinion", "fact", "summary"]
 
 
@@ -94,6 +97,12 @@ def plan_query(workspace_id: str, message: str, history: list[dict[str, str]]) -
         return QueryPlan(intent="fact", standalone_question=message, queries=[message])
 
 
+def _relevance(phrasings: list[str], texts: list[str]) -> list[float]:
+    """Best reranker score over the phrasings, since a Hinglish or English one may fit better."""
+    unique = list(dict.fromkeys(phrasings))
+    return [max(scores) for scores in zip(*(rerank_service.score_pairs(p, texts) for p in unique))]
+
+
 def _candidates(
     workspace_id: str,
     queries: list[str],
@@ -125,9 +134,10 @@ def _candidates(
 
     speakers = {cid: {m.sender for m in c.messages} for cid, c in chunks.items()}
     for vector in vectors:
-        for name, known in (("chunks", chunks), ("facts", facts)):
-            hits = side_index.search(workspace_id, name, vector, pool)
-            rankings.append([{"message_id": hit_id} for hit_id, _ in hits if hit_id in known])
+        chunk_hits = side_index.search(workspace_id, "chunks", vector, pool)
+        fact_hits = side_index.search(workspace_id, "facts", vector, pool)
+        rankings.append([{"message_id": hit_id} for hit_id, _ in chunk_hits if hit_id in chunks])
+        rankings.append([{"message_id": hit_id} for hit_id, _ in fact_hits if hit_id in facts])
 
     result: list[dict[str, Any]] = []
     for hit in fuse_rankings(rankings):
@@ -169,16 +179,20 @@ def gather(
             else facts[h["message_id"]].text
             for h in pool
         ]
-        scores = rerank_service.score_pairs(question, texts)
+        # Relevance decides what is allowed in; the blend with search rank decides the order.
+        relevance = _relevance([question, *plan.queries[:1]], texts)
         ranked = apply_recency(
-            [{**h, "score": s} for h, s in zip(pool, scores, strict=True)],
+            [
+                {**hit, "score": score + _RANK_WEIGHT / (1 + rank / 5), "relevance": score}
+                for rank, (hit, score) in enumerate(zip(pool, relevance, strict=True))
+            ],
             plan.time_focus,
             chat_end,
         )
         for hit in ranked[: -(-limit // len(questions))]:
-            if hit["score"] >= settings.evidence_min_score:
+            if hit["relevance"] >= settings.evidence_min_score:
                 mid = hit["message_id"]
-                picked[mid] = max(picked.get(mid, 0.0), hit["score"])
+                picked[mid] = max(picked.get(mid, 0.0), hit["relevance"])
 
     if not picked and (plan.date_from or plan.date_to):
         # The planner's date guess may be wrong; look across the whole chat once.
@@ -190,7 +204,7 @@ def gather(
     }
 
     def as_evidence(item_id: str) -> Evidence:
-        score = min(picked[item_id], 1.0)
+        score = picked[item_id]
         if item_id in chunks:
             chunk = chunks[item_id]
             return Evidence(

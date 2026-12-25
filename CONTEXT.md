@@ -54,7 +54,7 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | Backend | FastAPI, uv, LangGraph |
 
-| Reads / Q&A | Chroma + multilingual-e5-large + hybrid BM25 + Gemini rerank/generate |
+| Reads / Q&A | Chroma + multilingual-e5-large + BM25 + local bge reranker + Gemini answer |
 
 | Persona | Gemini activation (style profile + samples) + optional memory recall at chat time |
 
@@ -108,14 +108,15 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | 17 | API: REST + SSE for jobs |
 
-| 18 | Q&A: strict grounding — refuse when retrieval weak |
+| 18 | Q&A: strict grounding; answered / partial / not_found (ADR-027) |
 
-| 19 | RAG: hybrid retrieve + Gemini LLM rerank |
+| 19 | RAG: hybrid retrieve + local reranker (ADR-027) |
 
 | 20 | Frontend: TanStack Query + pnpm + Zod |
 
 | 21 | Monorepo: `backend/` + `frontend/` + `docs/` |
-| 22 | Persona memory: two-stage router (heuristics → Gemini on ambiguous); person-first retrieval with group fallback; post-generation factual validation (max 1 retry) |
+| 22 | Persona: plan → evidence → answer → check, max 1 rewrite; no evidence = say so directly, never stall (ADR-027) |
+| 23 | The operator picks who they are per workspace; paid extras (fact extraction, judged evals) are opt-in |
 
 
 
