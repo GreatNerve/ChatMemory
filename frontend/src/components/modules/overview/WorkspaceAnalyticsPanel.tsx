@@ -318,7 +318,7 @@ function PersonCard({
       </div>
 
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-        <StatCell label="Typical reply" value={person.avgResponseLabel ?? "—"} />
+        <StatCell label="Reply after a break" value={person.typicalPickupReplyLabel ?? "—"} />
         <StatCell label="Peak hour" value={person.peakHourLabel ?? "—"} />
         <StatCell label="Starts convos" value={person.initiations} />
         <StatCell label="Avg length" value={`${person.avgMessageLength} chars`} />
@@ -327,14 +327,7 @@ function PersonCard({
       {expanded ? (
         <div className="border-t border-[var(--cm-border-muted)] pt-4">
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-            <StatCell
-              label="Median reply (raw)"
-              value={
-                person.medianResponseSeconds != null
-                  ? `${Math.round(person.medianResponseSeconds)}s`
-                  : "—"
-              }
-            />
+            <StatCell label="Reply mid-chat" value={person.typicalBurstReplyLabel ?? "—"} />
             <StatCell label="Replies given" value={person.repliesGiven} />
             <StatCell label="Replies received" value={person.repliesReceived} />
           </div>

@@ -110,10 +110,8 @@ def cancel_train_persona(workspace_id: str, person_id: str) -> dict:
 
 
 def _chat_history(body: PersonaChatRequest) -> list[dict[str, str]]:
-    history: list[dict[str, str]] = []
-    for turn in body.history[-10:]:
-        history.append({"role": turn.role, "content": turn.content})
-    return history
+    # The service trims to its own window; the UI only summarises every 24 turns.
+    return [{"role": turn.role, "content": turn.content} for turn in body.history]
 
 
 @router.post("/chat", response_model=PersonaChatResponse)
@@ -140,12 +138,11 @@ def persona_chat(
 
     history = _chat_history(body)
     try:
-        reply, interaction_id, debug_meta = persona_chat_service.reply(
+        messages, debug_meta = persona_chat_service.run_turn(
             workspace_id,
             person,
             history,
             body.message.strip(),
-            previous_interaction_id=body.previous_interaction_id,
             conversation_summary=body.conversation_summary,
         )
     except gemini_service.GeminiNotConfiguredError as exc:
@@ -156,9 +153,8 @@ def persona_chat(
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return PersonaChatResponse(
-        reply=reply,
+        reply=" ".join(messages),
         model=get_settings().gemini_model,
-        interaction_id=interaction_id,
         debug_meta=debug_meta,
     )
 
@@ -193,8 +189,8 @@ def persona_chat_stream(
             person,
             history,
             body.message.strip(),
-            previous_interaction_id=body.previous_interaction_id,
             conversation_summary=body.conversation_summary,
+            realistic_timing=body.realistic_timing,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

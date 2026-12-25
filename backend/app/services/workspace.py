@@ -30,12 +30,14 @@ from app.services.parser.whatsapp import (
     non_system_messages,
     parse_whatsapp_export,
 )
-from app.services.rate_limit import GeminiRateLimiter, estimate_tokens
+from app.services.rate_limit import estimate_tokens
+from app.services.rate_limit import rate_limiter as _rate_limiter
 import asyncio
 from datetime import datetime, timezone
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import shutil
 import threading
@@ -43,11 +45,6 @@ from typing import Any
 import uuid
 
 logger = logging.getLogger("chatmemory.workspace")
-
-# Shared rate limiter for all build-time Gemini calls in this module.
-# Persona builds run behind the GPU mutex (one at a time), so this limiter
-# mainly guards against multi-call bursts within a single build run.
-_rate_limiter = GeminiRateLimiter(max_rpm=14, max_tpm=100_000)
 
 # Module-level timeline cache keyed by workspace_id → (mtime, messages).
 # Avoids re-parsing large export.txt files (100k+ messages) on every Q&A
@@ -190,7 +187,22 @@ def get_workspace(workspace_id: str) -> WorkspaceDetail:
         top = [p for _, p in people[:5]]
 
     base = _meta_to_summary(meta)
-    return WorkspaceDetail(**base, top_speakers=top)
+    return WorkspaceDetail(
+        **base, top_speakers=top, operator_person_id=meta.get("operatorPersonId")
+    )
+
+
+def get_operator_id(workspace_id: str) -> str | None:
+    """The member the operator says they are, if set."""
+    return _load_meta(workspace_id).get("operatorPersonId")
+
+
+def set_operator_id(workspace_id: str, person_id: str | None) -> None:
+    if person_id and not person_path(workspace_id, person_id).exists():
+        raise FileNotFoundError(person_id)
+    meta = _load_meta(workspace_id)
+    meta["operatorPersonId"] = person_id
+    _save_meta(workspace_id, meta)
 
 
 def create_workspace_record(name: str, export_filename: str) -> dict[str, Any]:
@@ -217,6 +229,14 @@ def create_workspace_record(name: str, export_filename: str) -> dict[str, Any]:
     return meta
 
 
+def backup_workspace(workspace_id: str) -> Path:
+    """Copy the workspace to data/backups before a reindex rewrites it."""
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    target = get_settings().data_root / "backups" / f"{workspace_id}-{stamp}"
+    shutil.copytree(workspace_path(workspace_id), target)
+    return target
+
+
 def get_speaker_count(workspace_id: str) -> int:
     """Return speaker count from workspace metadata (fast, no timeline load)."""
     meta = _load_meta(workspace_id)
@@ -224,11 +244,10 @@ def get_speaker_count(workspace_id: str) -> int:
 
 
 def delete_workspace(workspace_id: str) -> None:
-    import shutil
-    import time
-
     from app.services import bm25 as bm25_service
     from app.services import chroma as chroma_service
+    import shutil
+    import time
 
     ws_dir = workspace_path(workspace_id)
     if not ws_dir.exists():
@@ -259,7 +278,10 @@ def delete_workspace(workspace_id: str) -> None:
 def build_people_from_messages(
     workspace_id: str, messages: list[Message]
 ) -> dict[str, dict[str, Any]]:
-    """Group messages by sender; write people/*.json; return person map."""
+    """Group messages by sender; write people/*.json; return person map.
+
+    On a reindex, existing people keep their id and trained persona fields.
+    """
     by_sender: dict[str, list[Message]] = {}
     for msg in non_system_messages(messages):
         by_sender.setdefault(msg.sender, []).append(msg)
@@ -267,9 +289,14 @@ def build_people_from_messages(
     people: dict[str, dict[str, Any]] = {}
     people_dir = workspace_path(workspace_id) / "people"
     people_dir.mkdir(parents=True, exist_ok=True)
+    existing = {
+        record["displayName"]: record
+        for record in (json.loads(f.read_text(encoding="utf-8")) for f in people_dir.glob("*.json"))
+    }
 
     for sender, msgs in by_sender.items():
-        person_id = str(uuid.uuid4())
+        previous = existing.get(sender, {})
+        person_id = previous.get("id") or str(uuid.uuid4())
         msgs.sort(key=lambda m: m.timestamp)
         texts = [m.text for m in msgs]
         profile = StyleProfile(
@@ -293,6 +320,9 @@ def build_people_from_messages(
             "styleProfile": profile.model_dump(by_alias=True),
             "sampleMessages": samples,
         }
+        if previous.get("personaStatus") == "ready_model":
+            trained = ("personaStatus", "ollamaModelName", "lastTrainJobId", "lastTrainAt")
+            record = {**previous, **record, **{key: previous.get(key) for key in trained}}
         (people_dir / f"{person_id}.json").write_text(
             json.dumps(record, indent=2), encoding="utf-8"
         )

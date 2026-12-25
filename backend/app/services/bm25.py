@@ -1,3 +1,4 @@
+from app.core.dates import in_date_range
 from app.core.paths import workspace_path
 from collections import defaultdict
 import json
@@ -67,13 +68,29 @@ class Bm25Index:
         tokenized = [_tokenize(row["text"]) for row in corpus]
         self._scorer = _Bm25Scorer(tokenized)
 
-    def search(self, query: str, top_k: int) -> list[dict]:
+    def search(
+        self,
+        query: str,
+        top_k: int,
+        *,
+        speaker: str | None = None,
+        date_from: str | None = None,
+        date_to: str | None = None,
+    ) -> list[dict]:
         tokens = _tokenize(query)
         if not tokens:
             return []
         scores = self._scorer.score(tokens)
         # filter positives then partial sort to avoid a full O(n log n) sort
         positive = np.where(scores > 0)[0]
+        if speaker or date_from or date_to:
+            keep = [
+                i
+                for i in positive
+                if (not speaker or self._corpus[i]["speaker"] == speaker)
+                and in_date_range(self._corpus[i]["timestamp"], date_from, date_to)
+            ]
+            positive = np.array(keep, dtype=np.int64)
         if len(positive) == 0:
             return []
         top_idx = positive[np.argsort(scores[positive])[::-1][:top_k]]
@@ -114,13 +131,3 @@ def load_index(workspace_id: str) -> Bm25Index | None:
     index = Bm25Index(corpus)
     _index_cache[workspace_id] = (mtime, index)
     return index
-
-
-def hybrid_merge(semantic: list[dict], keyword: list[dict], limit: int = 40) -> list[dict]:
-    by_id: dict[str, dict] = {}
-    for item in semantic + keyword:
-        mid = item["message_id"]
-        if mid not in by_id or item["score"] > by_id[mid]["score"]:
-            by_id[mid] = item
-    merged = sorted(by_id.values(), key=lambda x: x["score"], reverse=True)
-    return merged[:limit]

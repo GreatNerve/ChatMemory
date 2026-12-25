@@ -3,12 +3,18 @@ from app.core.gpu_lock import gpu_lock
 from app.core.memory import release_ram
 from app.services import analytics as analytics_service
 from app.services import embed as embed_service
+from app.services import facts as facts_service
+from app.services import gemini as gemini_service
 from app.services import jobs as job_service
+from app.services import side_index
 from app.services import vector_index as vector_service
 from app.services import workspace as workspace_service
+from app.services.chunks import load_chunks
 from app.services.parser.preprocess import preprocess_whatsapp_export
 from app.services.parser.whatsapp import non_system_messages, parse_whatsapp_export
+from app.services.style import index_reply_pairs
 import asyncio
+from contextlib import AbstractAsyncContextManager, nullcontext
 import logging
 import time
 from typing import TypedDict
@@ -32,7 +38,47 @@ def _log_step(job_id: str, workspace_id: str, step: str, detail: str = "") -> No
     logger.info(msg)
 
 
-async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> None:
+def _gpu(job_id: str, needed: bool) -> AbstractAsyncContextManager[None]:
+    return gpu_lock(f"ingest:{job_id}") if needed else nullcontext()
+
+
+async def _build_side_indexes(job_id: str, workspace_id: str, needs_gpu_lock: bool) -> None:
+    """Index conversation chunks and extracted fact cards next to the messages."""
+
+    async def index(name: side_index.IndexName, ids: list[str], texts: list[str]) -> None:
+        async with _gpu(job_id, needs_gpu_lock):
+            vectors = await asyncio.to_thread(embed_service.embed_texts, texts)
+        await asyncio.to_thread(side_index.replace, workspace_id, name, ids, vectors)
+
+    job_service.update_job(job_id, step="chunks", percent=80, message="Indexing conversations")
+    chunks = await asyncio.to_thread(load_chunks, workspace_id)
+    await index("chunks", [c.id for c in chunks], [c.text for c in chunks])
+
+    async with _gpu(job_id, needs_gpu_lock):
+        await asyncio.to_thread(index_reply_pairs, workspace_id)
+
+    if not (get_settings().fact_extraction_enabled and gemini_service.is_configured()):
+        _log_step(job_id, workspace_id, "facts", "skipped (FACT_EXTRACTION_ENABLED is off or no Gemini key)")
+        return
+    timeline = await asyncio.to_thread(workspace_service.load_export_timeline, workspace_id)
+
+    def progress(done: int, total: int) -> None:
+        job_service.update_job(
+            job_id,
+            step="facts",
+            percent=82 + int(15 * done / total),
+            message=f"Extracting facts {done}/{total}",
+        )
+
+    cards = await asyncio.to_thread(facts_service.extract_facts, timeline, progress)
+    facts_service.save_facts(workspace_id, cards)
+    await index("facts", [c.id for c in cards], [c.text for c in cards])
+    _log_step(job_id, workspace_id, "facts", f"{len(chunks)} chunks, {len(cards)} facts")
+
+
+async def run_ingest_job(
+    job_id: str, workspace_id: str, export_text: str, *, reindex: bool = False
+) -> None:
     t0 = time.perf_counter()
     job_service.update_job(job_id, status="running", step="parsing", percent=5)
     workspace_service.set_ingest_status(workspace_id, "running", job_id)
@@ -40,6 +86,9 @@ async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> No
 
     try:
         settings = get_settings()
+        if reindex:
+            backup = await asyncio.to_thread(workspace_service.backup_workspace, workspace_id)
+            _log_step(job_id, workspace_id, "backup", str(backup))
         cleaned = await asyncio.to_thread(preprocess_whatsapp_export, export_text)
         parsed = await asyncio.to_thread(parse_whatsapp_export, cleaned)
         messages = parsed.messages
@@ -86,12 +135,12 @@ async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> No
                 # so /jobs polling and other API calls stay responsive.
                 vecs = await asyncio.to_thread(embed_service.embed_texts, chunk, batch)
                 embeddings.extend(vecs)
-                pct = 30 + int(65 * batch_num / total_batches)
+                pct = 30 + int(45 * batch_num / total_batches)
                 msg = f"{embed_label} - batch {batch_num}/{total_batches}"
                 job_service.update_job(
                     job_id,
                     step="embedding",
-                    percent=min(pct, 95),
+                    percent=min(pct, 75),
                     message=msg,
                 )
                 if batch_num == 1 or batch_num % 20 == 0 or batch_num == total_batches:
@@ -111,10 +160,12 @@ async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> No
             job_service.update_job(
                 job_id,
                 step="saving_index",
-                percent=96,
+                percent=76,
                 message="Writing search index to disk...",
             )
             save_t0 = time.perf_counter()
+            if reindex:
+                await asyncio.to_thread(vector_service.reset_index, workspace_id)
             count = await asyncio.to_thread(
                 vector_service.upsert_messages,
                 workspace_id,
@@ -137,6 +188,8 @@ async def run_ingest_job(job_id: str, workspace_id: str, export_text: str) -> No
                 await _embed_and_index()
         else:
             await _embed_and_index()
+
+        await _build_side_indexes(job_id, workspace_id, needs_gpu_lock)
 
         _log_step(job_id, workspace_id, "finalizing")
         job_service.update_job(job_id, step="finalizing", percent=98)

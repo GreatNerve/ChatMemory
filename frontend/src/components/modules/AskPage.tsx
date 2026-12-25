@@ -109,10 +109,10 @@ export function AskPage({ workspaceId }: { workspaceId: string }) {
           </BrutalPanel>
         ) : null}
 
-        {result?.status === "answered" && result.answer ? (
+        {result && result.status !== "not_found" && result.answer ? (
           <BrutalPanel>
             <p className="mb-3 font-mono text-xs uppercase tracking-widest text-[var(--cm-accent)]">
-              Answer
+              {result.status === "partial" ? "Partial answer" : "Answer"}
             </p>
             <p className="text-base font-body leading-relaxed">{result.answer}</p>
             {result.citations.length > 0 ? (

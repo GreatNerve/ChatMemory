@@ -73,7 +73,7 @@ export async function apiDelete(path: string): Promise<void> {
 
 export type PersonaStreamEvent =
   | { token: string }
-  | { done: true; interactionId?: string; debugMeta?: import("./types").ChatDebugMeta }
+  | { done: true; debugMeta: import("./types").ChatDebugMeta }
   | { status: "thinking" }
   | { msg_break: true }
   | { error: string }
@@ -86,8 +86,8 @@ export async function streamPersonaChat(
   body: {
     message: string;
     history: { role: string; content: string }[];
-    previousInteractionId?: string | null;
     conversationSummary?: string | null;
+    realisticTiming?: boolean;
   },
   onEvent: (ev: PersonaStreamEvent) => void,
   signal?: AbortSignal,

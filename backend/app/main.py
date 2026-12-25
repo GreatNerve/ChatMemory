@@ -4,6 +4,7 @@ from app.core.logging_config import setup_logging
 from app.core.paths import ensure_data_dirs
 from app.services import embed as embed_service
 from app.services import gemini as gemini_service
+from app.services import rerank as rerank_service
 import asyncio
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
@@ -12,6 +13,14 @@ import logging
 import os
 
 logger = logging.getLogger("chatmemory.api")
+
+
+def _warmup_models() -> None:
+    if embed_service.warmup_embed_model():
+        try:
+            rerank_service.score_pairs("warmup", ["warmup"])
+        except Exception as exc:
+            logger.warning("Reranker warmup failed: %s", exc)
 
 
 @asynccontextmanager
@@ -31,7 +40,7 @@ async def lifespan(_app: FastAPI):
     # are not blocked while the model loads from disk/VRAM (~2-5 s on first boot).
     # The model will be ready shortly after startup; requests that arrive while it
     # is still loading receive a 503 from the route-level embed_ready() guard.
-    asyncio.create_task(asyncio.to_thread(embed_service.warmup_embed_model))
+    asyncio.create_task(asyncio.to_thread(_warmup_models))
 
     gemini_ok, gemini_err = gemini_service.config_status()
     if gemini_ok:

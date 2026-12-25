@@ -6,13 +6,34 @@ import { BrutalButton } from "@/components/brutal/BrutalButton";
 import { BrutalInput } from "@/components/brutal/BrutalInput";
 import { ApiError, streamPersonaChat, summarizePersonaChat } from "@/lib/api/client";
 import { ChatMessage, StageEvent } from "@/lib/api/types";
-import { usePersonQuery, useSettingsQuery, useWorkspaceQuery } from "@/react-query/queries/useWorkspacesQuery";
+import { useSetOperatorMutation } from "@/react-query/mutations/useWorkspaceMutations";
+import {
+  usePeopleQuery,
+  usePersonQuery,
+  useSettingsQuery,
+  useWorkspaceQuery,
+} from "@/react-query/queries/useWorkspacesQuery";
 import { KEEP_RECENT, SUMMARIZE_THRESHOLD } from "@/lib/personaChatConstants";
 import { downloadPersonaChatPdf } from "@/lib/personaChatPdf";
 import { ThinkingPanel } from "@/components/ui/ThinkingPanel";
 
 // localStorage key for user's explicit output-only preference.
 const LS_THINKING_KEY = "chatmemory_thinking_output_only";
+
+/** Label for how the reply was grounded, or null for small talk and opinions. */
+function groundingLabel(stages: StageEvent[]): string | null {
+  const written = stages.findLast((s) => s.stage === "generate" && s.status === "done");
+  switch (written?.output?.answerability) {
+    case "supported":
+      return "From the chat";
+    case "partial":
+      return "Partly from the chat";
+    case "none":
+      return "Not in the chat";
+    default:
+      return null;
+  }
+}
 
 // ── Message bubbles ─────────────────────────────────────────────────────────
 
@@ -43,6 +64,7 @@ function AssistantBubble({
   outputOnly: boolean;
   onToggleOutputOnly: () => void;
 }) {
+  const grounding = streaming ? null : groundingLabel(stages);
   return (
     <div
       className={`self-start max-w-[80%] ${streaming ? "opacity-90" : ""}`}
@@ -53,6 +75,11 @@ function AssistantBubble({
           {content}
           {active && <span className="animate-pulse">▌</span>}
         </p>
+        {grounding ? (
+          <p className="mt-1 font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
+            {grounding}
+          </p>
+        ) : null}
       </div>
       {/* ThinkingPanel: live while streaming, collapsed toggle after completion */}
       <ThinkingPanel
@@ -107,6 +134,12 @@ export function PersonaFullscreenChatPage({
   // Settings are used to seed the outputOnly default from the server config.
   const { data: settings } = useSettingsQuery();
 
+  const { data: peopleData } = usePeopleQuery(workspaceId);
+  const setOperator = useSetOperatorMutation(workspaceId);
+  const otherPeople = (peopleData?.people ?? []).filter((p) => p.id !== personId);
+  const [realisticTiming, setRealisticTiming] = useState(false);
+  const [usualReply, setUsualReply] = useState<string | null>(null);
+
   const [chatInput, setChatInput] = useState("");
   const [history, setHistory] = useState<ChatMessage[]>([]);
   // Parallel stages array — one entry per history item (empty array for user messages / old messages).
@@ -116,7 +149,6 @@ export function PersonaFullscreenChatPage({
   const [streamingBursts, setStreamingBursts] = useState<string[]>([]);
   // Live stage events accumulating for the currently-streaming turn.
   const [streamingStages, setStreamingStages] = useState<StageEvent[]>([]);
-  const [lastInteractionId, setLastInteractionId] = useState<string | null>(null);
   // Cumulative summaries — new summaries append; old ones are never discarded.
   const [summaries, setSummaries] = useState<{ timestamp: string; content: string }[]>([]);
   const [summarizeError, setSummarizeError] = useState<string | null>(null);
@@ -270,7 +302,6 @@ export function PersonaFullscreenChatPage({
       // Mark the current history length as summarized so the next trigger
       // waits for SUMMARIZE_THRESHOLD additional messages.
       lastSummarizedCountRef.current = nextHistory.length;
-      setLastInteractionId(null);
       // Original messages are KEPT in history — only the context summary is updated.
       return [nextHistory, nextStages];
     } catch (err) {
@@ -302,7 +333,6 @@ export function PersonaFullscreenChatPage({
       const burstParts: string[] = [""];
       // Local accumulator for stage events — avoids stale-closure issues with state.
       const stagesList: StageEvent[] = [];
-      let nextInteractionId = lastInteractionId;
 
       try {
         await streamPersonaChat(
@@ -311,9 +341,9 @@ export function PersonaFullscreenChatPage({
           {
             message: userMsg.content,
             history: priorHistory,
-            previousInteractionId: lastInteractionId,
             // Format all accumulated summaries into one context string for the backend.
             conversationSummary: formatSummariesForApi(summaries),
+            realisticTiming,
           },
           (ev) => {
             // Thinking status — ignore, we already show a typing indicator.
@@ -336,7 +366,7 @@ export function PersonaFullscreenChatPage({
               setStreamingBursts([...burstParts]);
             }
             if ("done" in ev && ev.done) {
-              nextInteractionId = ev.interactionId ?? null;
+              setUsualReply(ev.debugMeta.usualReplyLabel);
             }
             if ("error" in ev && ev.error) {
               throw new ApiError(502, ev.error);
@@ -350,7 +380,6 @@ export function PersonaFullscreenChatPage({
           throw new ApiError(502, "Empty response from persona — try again");
         }
 
-        setLastInteractionId(nextInteractionId);
 
         // Capture stages accumulated during this turn for commit into history.
         const capturedStages: StageEvent[] = [...stagesList];
@@ -384,7 +413,7 @@ export function PersonaFullscreenChatPage({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chatInput, chatLoading, history, stagesHistory, lastInteractionId, summaries, workspaceId, personId],
+    [chatInput, chatLoading, history, stagesHistory, summaries, realisticTiming, workspaceId, personId],
   );
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -455,6 +484,7 @@ export function PersonaFullscreenChatPage({
               </p>
               <p className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
                 {workspace?.name ?? "Workspace"} · persona chat
+                {usualReply ? ` · usually replies in ${usualReply}` : ""}
               </p>
             </div>
           </>
@@ -462,6 +492,32 @@ export function PersonaFullscreenChatPage({
 
         {/* Right-side header controls */}
         <div className="ml-auto flex items-center gap-3">
+          {otherPeople.length > 1 ? (
+            <label className="flex items-center gap-2 font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
+              You are
+              <select
+                value={workspace?.operatorPersonId ?? ""}
+                onChange={(e) => setOperator.mutate(e.target.value || null)}
+                disabled={setOperator.isPending}
+                className="border-2 border-[var(--cm-border)] bg-[var(--cm-bg)] px-2 py-1 text-xs"
+              >
+                <option value="">Not set</option>
+                {otherPeople.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <label className="flex items-center gap-2 font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
+            <input
+              type="checkbox"
+              checked={realisticTiming}
+              onChange={(e) => setRealisticTiming(e.target.checked)}
+            />
+            Realistic timing
+          </label>
           {summaries.length > 0 ? (
             <span className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
               {summaries.length === 1 ? "Earlier summarized" : `${summaries.length} summaries`}

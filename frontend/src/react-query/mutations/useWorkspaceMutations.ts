@@ -1,10 +1,11 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { apiDelete, apiPost } from "@/lib/api/client";
+import { apiDelete, apiPost, apiPut } from "@/lib/api/client";
 import {
   AskResponse,
   ChatMessage,
   PersonaChatRequest,
   PersonaChatResponse,
+  WorkspaceDetail,
   WorkspaceSummary,
 } from "@/lib/api/types";
 
@@ -26,6 +27,21 @@ export function useDeleteWorkspaceMutation() {
   return useMutation({
     mutationFn: (id: string) => apiDelete(`/workspaces/${id}`),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["workspaces"] }),
+  });
+}
+
+export function useSetOperatorMutation(workspaceId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (personId: string | null) =>
+      apiPut<WorkspaceDetail>(`/workspaces/${workspaceId}/operator`, { personId }),
+    onSuccess: (workspace) => qc.setQueryData(["workspace", workspaceId], workspace),
+  });
+}
+
+export function useReindexWorkspaceMutation(workspaceId: string) {
+  return useMutation({
+    mutationFn: () => apiPost<{ jobId: string }>(`/workspaces/${workspaceId}/reindex`),
   });
 }
 
