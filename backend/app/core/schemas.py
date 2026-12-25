@@ -68,6 +68,12 @@ class TopSpeaker(ApiModel):
 
 class WorkspaceDetail(WorkspaceSummary):
     top_speakers: list[TopSpeaker] = Field(default_factory=list)
+    # The member the operator says they are; personas then talk to that person.
+    operator_person_id: str | None = None
+
+
+class OperatorUpdate(ApiModel):
+    person_id: str | None = None
 
 
 class ActivityBucket(ApiModel):
@@ -95,7 +101,7 @@ class HeatmapCell(ApiModel):
 class ResponseTimeBucket(ApiModel):
     """One bar in the per-person response-time histogram."""
 
-    label: str  # e.g. "<1m", "1–5m"
+    label: str  # e.g. "Instant <1m"
     count: int
 
 
@@ -108,6 +114,10 @@ class PersonAnalytics(ApiModel):
     avg_response_seconds: float | None = None
     median_response_seconds: float | None = None
     avg_response_label: str | None = None
+    typical_pickup_reply: float | None = None
+    typical_pickup_reply_label: str | None = None
+    typical_burst_reply: float | None = None
+    typical_burst_reply_label: str | None = None
     replies_given: int = 0
     replies_received: int = 0
     initiations: int = 0
@@ -128,6 +138,10 @@ class PairAnalytics(ApiModel):
     b_to_a_replies: int = 0
     avg_response_seconds: float | None = None
     avg_response_label: str | None = None
+    typical_pickup_reply: float | None = None
+    typical_pickup_reply_label: str | None = None
+    typical_burst_reply: float | None = None
+    typical_burst_reply_label: str | None = None
     connection_score: float = 0
 
 
@@ -230,6 +244,7 @@ class PersonaChatRequest(ApiModel):
     message: str
     history: list[ChatMessage] = Field(default_factory=list)
     conversation_summary: str | None = None
+    realistic_timing: bool = False
 
 
 class PersonaSummarizeRequest(ApiModel):
@@ -251,6 +266,8 @@ class PersonaChatDebugMeta(ApiModel):
     evidence_count: int = 0
     attempts: int = 1
     source_message_ids: list[str] = Field(default_factory=list)
+    usual_reply_seconds: float | None = None
+    usual_reply_label: str | None = None
 
 
 class PersonaChatResponse(ApiModel):

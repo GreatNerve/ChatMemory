@@ -1,6 +1,6 @@
 from app.core.schemas import PersonDetail, SampleMessage, StyleProfile
 from app.prompts.persona_chat import conversation_partner_block, linguistic_style_rules_block
-from app.services.persona_chat import _solo_examples, build_system_prompt
+from app.services.persona_chat import _find_partner, _solo_examples, build_system_prompt
 
 
 def test_build_system_prompt_includes_examples():
@@ -159,7 +159,7 @@ def test_build_system_prompt_with_partner_includes_block():
             "hinglishRatio": 0.10,
         },
     }]
-    prompt = build_system_prompt(person, [], [], partners=partners)
+    prompt = build_system_prompt(person, [], [], partner=partners[0])
     assert "CONVERSATION PARTNER" in prompt
     assert "Dheeraj Sharma" in prompt
     assert "Pragmatic and caring" in prompt
@@ -243,9 +243,15 @@ def _person(**fields) -> PersonDetail:
 
 def test_group_chat_does_not_guess_who_is_typing():
     partners = [{"displayName": "Ben", "styleProfile": {}}, {"displayName": "Chirag", "styleProfile": {}}]
-    prompt = build_system_prompt(_person(), ["hn"], [], partners=partners)
+    prompt = build_system_prompt(_person(), ["hn"], [], partner=_find_partner(partners, None))
     assert "talking to: Ben" not in prompt
     assert "talking to: someone from the chat" in prompt
+
+
+def test_chosen_operator_is_who_the_persona_talks_to():
+    partners = [{"id": "b", "displayName": "Ben"}, {"id": "c", "displayName": "Chirag"}]
+    prompt = build_system_prompt(_person(), ["hn"], [], partner=_find_partner(partners, "c"))
+    assert "talking to: Chirag" in prompt
 
 
 def test_prompt_never_orders_vagueness():

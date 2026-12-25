@@ -13,9 +13,12 @@ from app.prompts.persona_chat import (
 )
 from app.services import gemini as gemini_service
 from app.services import workspace as workspace_service
+from app.services.analytics import format_seconds
 from app.services.evidence import resolve_message_ids
 from app.services.parser.whatsapp import Message
 from app.services.rate_limit import estimate_tokens, rate_limiter
+from app.services.reply_timing import typing_delay_seconds, usual_reply_seconds
+from app.services.style import format_pairs, measure_style, similar_pairs
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -243,26 +246,38 @@ def _fit_budget(sections: list[tuple[str, str]], budget_tokens: int) -> str:
     return "\n\n".join(kept)
 
 
+def _find_partner(partners: list[dict], operator_id: str | None) -> dict | None:
+    """Who is typing: the member the operator chose, or the only other person in the chat."""
+    if len(partners) == 1:
+        return partners[0]
+    return next((p for p in partners if operator_id and p.get("id") == operator_id), None)
+
+
 def build_system_prompt(
     person: PersonDetail,
     solo_examples: list[str],
     convo_snippets: list[str],
-    partners: list[dict] | None = None,
+    partner: dict | None = None,
     dates: str = "",
+    measured_style: str = "",
+    matched_replies: str = "",
 ) -> str:
     """Assemble the persona system prompt. Sections are listed most important first."""
-    style = person.style_profile
-    names = [n for n in ((p.get("displayName") or "").strip() for p in partners or []) if n]
-    # With several members we cannot know which one is typing, so do not guess.
-    partner_name = names[0] if len(names) == 1 else ""
+    partner_name = ((partner or {}).get("displayName") or "").strip()
 
     profile = _fit_budget(
         [
+            (
+                "YOUR REAL REPLIES TO SIMILAR MESSAGES (copy the style; not evidence for facts)",
+                matched_replies,
+            ),
             ("YOUR REAL MESSAGES", "\n".join(f"- {t}" for t in solo_examples)),
             (
                 "HOW YOU TYPE",
-                _typing_fingerprint_to_text(person.typing_fingerprint or {})
-                + f"\nAverage length: {style.avg_message_length:.0f} characters\n"
+                measured_style
+                + "\n"
+                + _typing_fingerprint_to_text(person.typing_fingerprint or {})
+                + "\n"
                 + linguistic_style_rules_block(
                     person.typing_fingerprint,
                     person.gender_tone,
@@ -277,7 +292,7 @@ def build_system_prompt(
             ("HOW YOU REACT", person.response_patterns or ""),
             (
                 "WHO YOU ARE TALKING TO",
-                conversation_partner_block(partners or []) if len(names) == 1 else "",
+                conversation_partner_block([partner]) if partner else "",
             ),
             ("EMOTIONAL STYLE", person.emotional_profile or ""),
             ("WRITING NOTES", person.writing_style_notes or ""),
@@ -335,19 +350,29 @@ def _initial_state(
         f"Today is {datetime.now():%d %b %Y}. The chat archive covers "
         f"{timeline[0].timestamp:%d %b %Y} to {timeline[-1].timestamp:%d %b %Y}."
     )
+    partner = _find_partner(
+        load_workspace_partners(workspace_id, person.id),
+        workspace_service.get_operator_id(workspace_id),
+    )
+    partner_name = (partner or {}).get("displayName") or ""
+    own = [m for m in timeline if m.sender == person.display_name]
     system = build_system_prompt(
         person,
         _solo_examples(person),
         list(_cached_convo_snippets(workspace_id, person.display_name)),
-        partners=load_workspace_partners(workspace_id, person.id),
+        partner=partner,
         dates=dates,
+        measured_style=measure_style(own),
+        matched_replies=format_pairs(
+            similar_pairs(workspace_id, person.display_name, message, partner_name)
+        ),
     )
     return {
         "workspace_id": workspace_id,
         "person_name": person.display_name,
         "system": system,
         "background": _persona_background(person),
-        "own_messages": [m.text for m in timeline if m.sender == person.display_name],
+        "own_messages": [m.text for m in own],
         "members": sorted({m.sender for m in timeline} - {person.display_name}),
         "message": message,
         "history": _recent_history(history),
@@ -371,6 +396,12 @@ def run_turn(
         on_stage,
     )
     answer, evidence = state["answer"], state["evidence"]
+    usual = usual_reply_seconds(
+        workspace_service.load_export_timeline(workspace_id),
+        person.display_name,
+        hour=datetime.now().hour,
+        is_question="?" in user_message,
+    )
     meta = PersonaChatDebugMeta(
         intent=state["plan"].intent,
         answerability=answer.answerability,
@@ -378,6 +409,8 @@ def run_turn(
         evidence_count=len(evidence),
         attempts=state["attempts"],
         source_message_ids=resolve_message_ids(answer.evidence_ids, evidence),
+        usual_reply_seconds=usual,
+        usual_reply_label=format_seconds(usual),
     )
     return answer.messages, meta
 
@@ -389,6 +422,7 @@ def sse_stream(
     user_message: str,
     *,
     conversation_summary: str | None = None,
+    realistic_timing: bool = False,
 ) -> Iterator[str]:
     """
     SSE generator for one persona turn.
@@ -404,6 +438,7 @@ def sse_stream(
     def event(payload: dict[str, Any]) -> str:
         return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
+    started = time.perf_counter()
     yield event({"status": "thinking"})
     events: queue.Queue[dict[str, Any] | None] = queue.Queue()
     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -429,6 +464,10 @@ def sse_stream(
             logger.exception("Persona chat failed")
             yield event({"error": str(exc)})
             return
+
+    if realistic_timing and meta.usual_reply_seconds is not None:
+        elapsed = time.perf_counter() - started
+        time.sleep(max(0.0, typing_delay_seconds(meta.usual_reply_seconds) - elapsed))
 
     for i, text in enumerate(messages):
         if i > 0:

@@ -187,7 +187,22 @@ def get_workspace(workspace_id: str) -> WorkspaceDetail:
         top = [p for _, p in people[:5]]
 
     base = _meta_to_summary(meta)
-    return WorkspaceDetail(**base, top_speakers=top)
+    return WorkspaceDetail(
+        **base, top_speakers=top, operator_person_id=meta.get("operatorPersonId")
+    )
+
+
+def get_operator_id(workspace_id: str) -> str | None:
+    """The member the operator says they are, if set."""
+    return _load_meta(workspace_id).get("operatorPersonId")
+
+
+def set_operator_id(workspace_id: str, person_id: str | None) -> None:
+    if person_id and not person_path(workspace_id, person_id).exists():
+        raise FileNotFoundError(person_id)
+    meta = _load_meta(workspace_id)
+    meta["operatorPersonId"] = person_id
+    _save_meta(workspace_id, meta)
 
 
 def create_workspace_record(name: str, export_filename: str) -> dict[str, Any]:

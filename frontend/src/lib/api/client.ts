@@ -87,6 +87,7 @@ export async function streamPersonaChat(
     message: string;
     history: { role: string; content: string }[];
     conversationSummary?: string | null;
+    realisticTiming?: boolean;
   },
   onEvent: (ev: PersonaStreamEvent) => void,
   signal?: AbortSignal,

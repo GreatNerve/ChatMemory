@@ -190,6 +190,7 @@ def persona_chat_stream(
             history,
             body.message.strip(),
             conversation_summary=body.conversation_summary,
+            realistic_timing=body.realistic_timing,
         ),
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},

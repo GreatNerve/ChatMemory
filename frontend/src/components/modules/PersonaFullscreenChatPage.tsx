@@ -6,7 +6,13 @@ import { BrutalButton } from "@/components/brutal/BrutalButton";
 import { BrutalInput } from "@/components/brutal/BrutalInput";
 import { ApiError, streamPersonaChat, summarizePersonaChat } from "@/lib/api/client";
 import { ChatMessage, StageEvent } from "@/lib/api/types";
-import { usePersonQuery, useSettingsQuery, useWorkspaceQuery } from "@/react-query/queries/useWorkspacesQuery";
+import { useSetOperatorMutation } from "@/react-query/mutations/useWorkspaceMutations";
+import {
+  usePeopleQuery,
+  usePersonQuery,
+  useSettingsQuery,
+  useWorkspaceQuery,
+} from "@/react-query/queries/useWorkspacesQuery";
 import { KEEP_RECENT, SUMMARIZE_THRESHOLD } from "@/lib/personaChatConstants";
 import { downloadPersonaChatPdf } from "@/lib/personaChatPdf";
 import { ThinkingPanel } from "@/components/ui/ThinkingPanel";
@@ -127,6 +133,12 @@ export function PersonaFullscreenChatPage({
   );
   // Settings are used to seed the outputOnly default from the server config.
   const { data: settings } = useSettingsQuery();
+
+  const { data: peopleData } = usePeopleQuery(workspaceId);
+  const setOperator = useSetOperatorMutation(workspaceId);
+  const otherPeople = (peopleData?.people ?? []).filter((p) => p.id !== personId);
+  const [realisticTiming, setRealisticTiming] = useState(false);
+  const [usualReply, setUsualReply] = useState<string | null>(null);
 
   const [chatInput, setChatInput] = useState("");
   const [history, setHistory] = useState<ChatMessage[]>([]);
@@ -331,6 +343,7 @@ export function PersonaFullscreenChatPage({
             history: priorHistory,
             // Format all accumulated summaries into one context string for the backend.
             conversationSummary: formatSummariesForApi(summaries),
+            realisticTiming,
           },
           (ev) => {
             // Thinking status — ignore, we already show a typing indicator.
@@ -351,6 +364,9 @@ export function PersonaFullscreenChatPage({
             if ("token" in ev && ev.token) {
               burstParts[burstParts.length - 1] += ev.token;
               setStreamingBursts([...burstParts]);
+            }
+            if ("done" in ev && ev.done) {
+              setUsualReply(ev.debugMeta.usualReplyLabel);
             }
             if ("error" in ev && ev.error) {
               throw new ApiError(502, ev.error);
@@ -397,7 +413,7 @@ export function PersonaFullscreenChatPage({
       }
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [chatInput, chatLoading, history, stagesHistory, summaries, workspaceId, personId],
+    [chatInput, chatLoading, history, stagesHistory, summaries, realisticTiming, workspaceId, personId],
   );
 
   // ── Render ─────────────────────────────────────────────────────────────────
@@ -468,6 +484,7 @@ export function PersonaFullscreenChatPage({
               </p>
               <p className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
                 {workspace?.name ?? "Workspace"} · persona chat
+                {usualReply ? ` · usually replies in ${usualReply}` : ""}
               </p>
             </div>
           </>
@@ -475,6 +492,32 @@ export function PersonaFullscreenChatPage({
 
         {/* Right-side header controls */}
         <div className="ml-auto flex items-center gap-3">
+          {otherPeople.length > 1 ? (
+            <label className="flex items-center gap-2 font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
+              You are
+              <select
+                value={workspace?.operatorPersonId ?? ""}
+                onChange={(e) => setOperator.mutate(e.target.value || null)}
+                disabled={setOperator.isPending}
+                className="border-2 border-[var(--cm-border)] bg-[var(--cm-bg)] px-2 py-1 text-xs"
+              >
+                <option value="">Not set</option>
+                {otherPeople.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.displayName}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <label className="flex items-center gap-2 font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
+            <input
+              type="checkbox"
+              checked={realisticTiming}
+              onChange={(e) => setRealisticTiming(e.target.checked)}
+            />
+            Realistic timing
+          </label>
           {summaries.length > 0 ? (
             <span className="font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">
               {summaries.length === 1 ? "Earlier summarized" : `${summaries.length} summaries`}

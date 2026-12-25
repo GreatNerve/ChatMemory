@@ -50,6 +50,8 @@ export interface TopSpeaker {
 
 export interface WorkspaceDetail extends WorkspaceSummary {
   topSpeakers: TopSpeaker[];
+  /** The member you say you are; personas then talk to that person. */
+  operatorPersonId: string | null;
 }
 
 export interface PersonSummary {
@@ -117,6 +119,8 @@ export interface ChatDebugMeta {
   evidenceCount: number;
   attempts: number;
   sourceMessageIds: string[];
+  usualReplySeconds: number | null;
+  usualReplyLabel: string | null;
 }
 
 /** One stage event emitted by the backend context/generation graph. */
@@ -217,7 +221,7 @@ export interface HeatmapCell {
 
 /** One bar in the per-person response-time histogram. */
 export interface ResponseTimeBucket {
-  label: string; // e.g. "<1m", "1–5m"
+  label: string; // e.g. "Instant <1m"
   count: number;
 }
 

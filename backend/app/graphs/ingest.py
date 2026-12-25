@@ -12,7 +12,9 @@ from app.services import workspace as workspace_service
 from app.services.chunks import load_chunks
 from app.services.parser.preprocess import preprocess_whatsapp_export
 from app.services.parser.whatsapp import non_system_messages, parse_whatsapp_export
+from app.services.style import index_reply_pairs
 import asyncio
+from contextlib import AbstractAsyncContextManager, nullcontext
 import logging
 import time
 from typing import TypedDict
@@ -36,23 +38,24 @@ def _log_step(job_id: str, workspace_id: str, step: str, detail: str = "") -> No
     logger.info(msg)
 
 
+def _gpu(job_id: str, needed: bool) -> AbstractAsyncContextManager[None]:
+    return gpu_lock(f"ingest:{job_id}") if needed else nullcontext()
+
+
 async def _build_side_indexes(job_id: str, workspace_id: str, needs_gpu_lock: bool) -> None:
     """Index conversation chunks and extracted fact cards next to the messages."""
 
     async def index(name: side_index.IndexName, ids: list[str], texts: list[str]) -> None:
-        async def run() -> None:
+        async with _gpu(job_id, needs_gpu_lock):
             vectors = await asyncio.to_thread(embed_service.embed_texts, texts)
-            await asyncio.to_thread(side_index.replace, workspace_id, name, ids, vectors)
-
-        if needs_gpu_lock:
-            async with gpu_lock(f"ingest:{job_id}"):
-                await run()
-        else:
-            await run()
+        await asyncio.to_thread(side_index.replace, workspace_id, name, ids, vectors)
 
     job_service.update_job(job_id, step="chunks", percent=80, message="Indexing conversations")
     chunks = await asyncio.to_thread(load_chunks, workspace_id)
     await index("chunks", [c.id for c in chunks], [c.text for c in chunks])
+
+    async with _gpu(job_id, needs_gpu_lock):
+        await asyncio.to_thread(index_reply_pairs, workspace_id)
 
     if not gemini_service.is_configured():
         _log_step(job_id, workspace_id, "facts", "skipped, no Gemini key")
