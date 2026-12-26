@@ -1,6 +1,6 @@
 # ChatMemory
 
-**Persona chat from WhatsApp exports** — local-first RAG over group chat history, grounded Q&A with citations, and per-speaker Gemini style mimic with optional memory recall. Hinglish and English.
+**Persona chat from WhatsApp exports** — local-first RAG over group chat history, grounded Q&A with citations, and per-speaker style mimic with optional memory recall. Hinglish and English.
 
 ## Architecture
 
@@ -14,7 +14,7 @@
                      │                             │                             │
                      ▼                             ▼                             ▼
             ┌────────────────┐           ┌────────────────┐           ┌────────────────┐
-            │  ./data/       │           │  Chroma        │           │  Google Gemini │
+            │  ./data/       │           │  Chroma        │           │  Your chosen AI│
             │  workspaces    │           │  per workspace │           │  (API)         │
             └────────────────┘           └────────────────┘           └────────────────┘
                                                    │
@@ -29,8 +29,9 @@
 |-------|--------|
 | Frontend | Next.js (App Router), pnpm, TanStack Query, Zod |
 | Backend | FastAPI, uv, LangGraph |
-| Reads / Q&A | Chroma + `multilingual-e5-large` + hybrid BM25 + Gemini rerank/generate |
-| Persona | Gemini activation (style profile + samples) + optional memory recall at chat time |
+| Reads / Q&A | Chroma + `multilingual-e5-large` + hybrid BM25 + local reranker + your chosen AI |
+| Persona | Style learned from real messages + checked recall at chat time |
+| AI provider | Gemini, OpenAI, Claude, Grok (xAI) or Groq — switch in Settings or `LLM_PROVIDER` |
 | Embeddings | `intfloat/multilingual-e5-large` via sentence-transformers (CUDA or CPU) |
 | Data | `./data/` at repo root (gitignored) |
 | UI | Neo-brutalism, dark mode only |
@@ -39,14 +40,14 @@ Four LangGraph pipelines: **ingest**, **qa**, **persona_train**, **persona_chat*
 
 ## Quick start
 
-**Prerequisites:** [uv](https://docs.astral.sh/uv/) (Python 3.12+), [Node.js](https://nodejs.org/) 20+, [pnpm](https://pnpm.io/), and a [Gemini API key](https://aistudio.google.com/apikey).
+**Prerequisites:** [uv](https://docs.astral.sh/uv/) (Python 3.12+), [Node.js](https://nodejs.org/) 20+, [pnpm](https://pnpm.io/), and an API key for one AI provider: [Gemini](https://aistudio.google.com/apikey), [OpenAI](https://platform.openai.com/api-keys), [Claude](https://platform.claude.com/settings/keys), [Grok](https://console.x.ai) or [Groq](https://console.groq.com/keys).
 
 **Terminal 1 — backend**
 
 ```bash
 cd backend
 cp .env.example .env
-# Set GEMINI_API_KEY in .env
+# Set LLM_PROVIDER and its API key in .env (Gemini, OpenAI, Claude, Grok or Groq)
 uv sync
 uv run uvicorn app.main:app --reload --port 8000
 ```
@@ -68,77 +69,26 @@ Full setup (CUDA, Windows ML policy, pre-commit, troubleshooting): [COMMANDS.md]
 
 ## Persona chat flow
 
-Two compiled graphs in `backend/app/graphs/persona_chat.py`, orchestrated by the persona chat service. Style comes from activation fields; retrieved excerpts go in `=== RELEVANT PAST CHAT ===` only.
+One graph in `backend/app/graphs/persona_chat.py`. Every factual reply is checked against real messages before you see it.
 
 ```mermaid
-flowchart TD
-    subgraph ingress["Request"]
-        UM[User message + history]
-    end
-
-    subgraph context["Context graph — run_persona_context"]
-        FR[fast_route]
-        PM[prepare_memory_route]
-        CL[classify — Gemini JSON]
-        RW[maybe_rewrite_query — Gemini]
-        RT[retrieve — hybrid search + turn windows]
-        SK[skip_retrieve — empty memory]
-    end
-
-    subgraph service["Service layer"]
-        SP[build_system_prompt]
-        HW[history window + optional summary]
-    end
-
-    subgraph gen["Generation graph — run_persona_generation"]
-        GR[generate_reply — Gemini]
-        VF[validate_factual_claims — Gemini JSON]
-        RS[regenerate_safe — max 1 retry]
-    end
-
-    subgraph stream["SSE stream + thinking panel"]
-        ST[stage events: route · classify · rewrite · retrieve · generate]
-        RP[reply tokens + optional burst split]
-    end
-
-    UM --> FR
-    FR -->|casual| SK
-    FR -->|memory| PM
-    FR -->|ambiguous| CL
-    PM --> RW
-    CL -->|needs_history| RW
-    CL -->|no| SK
-    RW --> RT
-    SK --> SP
-    RT --> SP
-    SP --> HW
-    HW --> GR
-    GR --> VF
-    VF -->|hallucination, attempt 0| RS
-    VF -->|ok or already retried| RP
-    RS --> RP
-
-    FR -.-> ST
-    CL -.-> ST
-    RW -.-> ST
-    RT -.-> ST
+flowchart LR
+    M[message] --> P[plan searches]
+    P -->|small talk| G[write reply]
+    P --> R[retrieve evidence — local] --> G --> C[check facts]
+    C -->|ok| O[reply]
+    C -->|first draft fails| G
+    C -->|second draft fails| D[plain don't know, in their words] --> O
 ```
 
-**Router branches**
+- Small talk takes 1 model call, a factual reply 2-3, and a rewrite adds 1-2.
+- The thinking panel shows each stage live. `debugMeta` on the last event says whether the reply was grounded.
 
-| Route | Trigger | Retrieval |
-|-------|---------|-----------|
-| `casual` | "ok", "lol", emoji-only, short reactions | Skipped |
-| `memory` | "yaad", "kab tha", "what did we", etc. | `prepare_memory_route` → rewrite → person-first hybrid → group fallback if weak |
-| `ambiguous` | Everything else | Gemini classify → optional rewrite → retrieve or skip |
-
-Every turn runs the router (no memory skip on follow-ups). Node detail: [docs/langgraph/persona-chat.md](./docs/langgraph/persona-chat.md).
-
-**Thinking panel (SSE)** — streamed persona chat emits `{"status":"thinking"}` then `type: stage` events (`route`, `classify`, `rewrite`, `retrieve`, `generate`) before reply tokens. The UI accordion shows live pipeline progress; `debugMeta` on `done` carries routing decisions. Toggle via ⚙ or `thinking_show_input` in backend config.
+Detail: [docs/langgraph/persona-chat.md](./docs/langgraph/persona-chat.md).
 
 ## Persona training pipeline
 
-WhatsApp export is ingested first (parse → embed → Chroma). Training activates a Gemini persona from indexed messages.
+WhatsApp export is ingested first (parse → embed → Chroma). Training builds a style profile from indexed messages. It works with every AI provider, so switching needs no retraining.
 
 ```mermaid
 flowchart LR
@@ -166,53 +116,30 @@ flowchart LR
     V --> RS --> SP --> CA --> PE --> WS --> LS --> RE --> TF --> RP --> VS --> AC
 ```
 
-Gemini extraction steps (`chat_analysis` through `voice_samples`) are **non-fatal** — failures log a warning and activation continues. Build-time Gemini calls share a 14 RPM / 100k TPM rate limiter. Detail: [docs/langgraph/persona-train.md](./docs/langgraph/persona-train.md).
+LLM extraction steps (`chat_analysis` through `voice_samples`) are **non-fatal** — failures log a warning and activation continues. Build-time calls stay under `LLM_MAX_RPM` / `LLM_MAX_TPM`. Detail: [docs/langgraph/persona-train.md](./docs/langgraph/persona-train.md).
 
-## Retrieval scoring (persona memory)
+## Retrieval
 
-Persona chat uses `fast_retrieve()` — no LLM rerank (unlike Q&A). Scoring runs per query; multi-query mode supports cross-language Hinglish↔English.
+Q&A and persona chat share `backend/app/services/evidence.py`. It runs locally.
 
 ```mermaid
-flowchart TD
-    Q[search_queries 1–8] --> E[embed each query]
-    E --> PS[Chroma semantic — person scope]
-    E --> BK[BM25 keyword — person filter]
-    PS --> W{person hits weak?}
-    BK --> W
-    W -->|yes| GS[Chroma + BM25 — full group]
-    W -->|no| MG[merge hits by message_id]
-    GS --> MG
-    MG --> RC[recency boost — query_intent]
-    RC --> DN[density bonus — chars, numbers, proper nouns]
-    DN --> SG{score gate}
-    SG -->|single query| G1["≥ persona_memory_inject_min_score (0.35)"]
-    SG -->|multi-query| G2["≥ cross_lang_min (0.22); multi-hit promotion"]
-    G1 --> TW[expand_to_turn_windows — 3 before + 4 after]
-    G2 --> TW
-    TW --> MB[memory_blocks → system prompt]
+flowchart LR
+    Q[planned queries] --> V[Chroma: messages, conversation chunks, facts]
+    Q --> B[BM25 keywords]
+    V --> F[rank fusion] 
+    B --> F --> K[bge reranker] --> T[top 8 excerpts with dates]
 ```
 
-**Multi-query (cross-language)** — classify returns 2–4 context-resolved phrases; `maybe_rewrite_query` adds 2–3 Gemini variations and **interleaves** them with classify queries (`rewrite[0], classify[0], …`, original anchor, cap 8). Each phrase is embedded and searched independently; hits merge by `message_id` (best score wins).
+Speaker and date filters apply before ranking. Tuning values are the `evidence_*` settings in `backend/app/core/config.py`.
 
-**`query_intent`** (classify, or `current` on memory fast-path) sets recency after merge:
+## Testing
 
-| Intent | Recent (≤30d) | 31–90d | Older (>180d) |
-|--------|---------------|--------|---------------|
-| `current` | +0.10 | +0.05 | — |
-| `historical` | −0.03 | — | +0.05 |
-| `neutral` | +0.05 | +0.02 | — |
-
-**Density** (language-agnostic, on chunk text): +0.03 if >100 chars, +0.02 if >200 chars or has digits or capitalised proper nouns, +0.01 if 3+ messages; −0.04 if <30 chars. Range [−0.04, +0.06]; re-sort after apply.
-
-**Score gates** (config in `backend/app/core/config.py`):
-
-| Mode | Threshold | Notes |
-|------|-----------|-------|
-| Single query | `persona_memory_inject_min_score` (0.35) | Weak hits dropped before injection |
-| Multi-query | `persona_memory_inject_min_score_cross_lang` (0.22) | Lower floor for Hinglish↔English cosine gap |
-| Multi-hit | `max(0.22 × 0.65, 0.10)` | Same message in 2+ query result sets |
-
-`expand_to_turn_windows` re-applies the matching gate so borderline cross-lang hits are not dropped twice.
+| Command (from `backend/`) | Checks | Cost |
+|---|---|---|
+| `uv run pytest` | Everything, including upload to grounded reply, and each provider's real SDK against a local server | Free, offline |
+| `uv run python -m evals.retrieval <workspace_id>` | Whether search finds the right messages in your chat | Free, local |
+| `uv run python -m evals.smoke --yes` | Your key and model names | 2 small calls |
+| `uv run python -m evals.run <workspace_id> <label> --yes` | Correctness, stalling, invented facts, speed | About 5 calls per question |
 
 ## Project layout
 
@@ -254,6 +181,6 @@ Setup and commands: [docs/graphify.md](./docs/graphify.md). Agent rule: [.cursor
 
 ## License & disclaimer
 
-ChatMemory is for **personal, local use** on your own machine. Chat exports stay on disk; only Gemini API calls leave the machine (Q&A, persona build, persona chat).
+ChatMemory is for **personal, local use** on your own machine. Chat exports stay on disk; only calls to the AI provider you choose leave the machine (Q&A, persona build, persona chat).
 
 No warranty. You are responsible for consent when building personas from real conversations. Examples in this repo use fictional workspace and speaker names only.

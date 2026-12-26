@@ -1,12 +1,12 @@
-# LangGraph — Persona train (Gemini activation)
+# LangGraph — Persona train
 
-Build a speaker's style profile, run build-time LLM analysis, and activate Gemini persona chat.
+Build a speaker's style profile, run build-time LLM analysis, and activate persona chat.
 
 **Trigger:** `POST /workspaces/{id}/people/{pid}/train`  
 **Execution:** Background job + SSE  
 **Graph file:** `backend/app/graphs/persona_train.py`
 
-No GPU LoRA training — activation is style profile + samples + Gemini-extracted notes.
+No GPU LoRA training — activation is style profile + samples + LLM-extracted notes.
 
 ---
 
@@ -15,7 +15,7 @@ No GPU LoRA training — activation is style profile + samples + Gemini-extracte
 | Check | Rule |
 |-------|------|
 | Consent | `consent: true` in request body |
-| Gemini | `GEMINI_API_KEY` set in backend `.env` |
+| AI provider | API key for the selected provider in backend `.env` |
 | Message count | ≥ 50 (block below); 50–199 needs `forceThin: true` |
 | Recommended | ≥ 200 messages |
 | Status | not already `training`; use `forceRetrain: true` if already `ready_model` |
@@ -32,7 +32,7 @@ flowchart LR
     D --> E[personality]
     E --> F[writing_style]
     F --> G[listening_style]
-    G --> H[activate_gemini]
+    G --> H[activate]
     H --> I[done]
 ```
 
@@ -40,13 +40,13 @@ flowchart LR
 
 | Step | Percent | Description |
 |------|---------|-------------|
-| `validating` | 5 | Check Gemini config and indexed messages |
+| `validating` | 5 | Check LLM config and indexed messages |
 | `refreshing_samples` | 15 | Re-pick sample messages (recency-biased monthly spread) |
 | `style_profile` | 40 | Compute avg length, emoji rate, Hinglish ratio from full export |
-| `chat_analysis` | 55 | Chunked Gemini analysis → `chatAnalysis` on person record |
-| `personality` | 65 | Gemini personality keynote → `personalityNotes` |
-| `writing_style` | 75 | Gemini typing-habit extract → `writingStyleNotes` |
-| `listening_style` | 80 | Gemini reactive-pattern extract → `activeListeningStyle` |
+| `chat_analysis` | 55 | Chunked LLM analysis → `chatAnalysis` on person record |
+| `personality` | 65 | LLM personality keynote → `personalityNotes` |
+| `writing_style` | 75 | LLM typing-habit extract → `writingStyleNotes` |
+| `listening_style` | 80 | LLM reactive-pattern extract → `activeListeningStyle` |
 | `activating` | 88 | Set `personaStatus: ready_model`, store model tag |
 | `done` | 100 | Persona ready for chat |
 
@@ -56,7 +56,7 @@ The `typing_fingerprint` step extracts structured typing patterns plus **linguis
 
 ### Rate limiting
 
-Build-time Gemini calls (`chat_analysis`, `personality`, `writing_style`, `listening_style`, and multi-chunk consolidation) share `GeminiRateLimiter`: **14 RPM**, **100k TPM** sliding window (`services/rate_limit.py`).
+Build-time LLM calls (`chat_analysis`, `personality`, `writing_style`, `listening_style`, and multi-chunk consolidation) share one limiter, `LLM_MAX_RPM` and `LLM_MAX_TPM` (`services/rate_limit.py`).
 
 ### Recency-weighted sampling
 
@@ -89,7 +89,7 @@ All four legacy fields plus v2 fingerprint/voice fields are injected into the pe
 
 Memory recall and validation run server-side via `persona_chat` LangGraph — see [persona-chat.md](./persona-chat.md). Request/response fields unchanged; see [../api.md](../api.md#persona-chat-json) for `conversationSummary`, `previousInteractionId`.
 
-`ollamaModelName` in person JSON stores the Gemini model tag (legacy field name; no Ollama involved).
+`ollamaModelName` in person JSON stores the provider that built the persona (legacy field name). Any provider can chat with it.
 
 ---
 
@@ -103,7 +103,7 @@ Memory recall and validation run server-side via `persona_chat` LangGraph — se
 
 | Condition | Behavior |
 |-----------|----------|
-| No Gemini key | fail at `validating` |
+| No API key | fail at `validating` |
 | No indexed messages | fail — re-ingest workspace |
 | LLM extraction step fails | warning logged; step skipped |
 | Job error | `personaStatus: error` |

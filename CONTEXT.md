@@ -30,11 +30,11 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | Message chunk | One chat line stored and embedded for retrieval (usually 1 WhatsApp message) |
 
-| Persona | Gemini-powered style mimic for a speaker (style profile + samples) |
+| Persona | Style mimic for a speaker (style profile + samples) |
 
 | Q&A | Grounded RAG over chat history with citations |
 
-| Persona chat | Gemini style mimic with optional memory recall from indexed chat (router + validation) |
+| Persona chat | Style mimic with optional memory recall from indexed chat (router + validation) |
 
 | Ingest | Preprocess export → parse → index speakers → embed → Chroma |
 
@@ -54,9 +54,9 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | Backend | FastAPI, uv, LangGraph |
 
-| Reads / Q&A | Chroma + multilingual-e5-large + hybrid BM25 + Gemini rerank/generate |
+| Reads / Q&A | Chroma + multilingual-e5-large + BM25 + local bge reranker + hosted LLM answer |
 
-| Persona | Gemini activation (style profile + samples) + optional memory recall at chat time |
+| Persona | LLM activation (style profile + samples) + optional memory recall at chat time |
 
 | Embeddings | `intfloat/multilingual-e5-large` via sentence-transformers (CUDA or CPU) |
 
@@ -86,7 +86,7 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | 6 | Next.js frontend + FastAPI backend — two terminals |
 
-| 7 | Gemini for LLM; local Python for embed + Chroma |
+| 7 | Hosted LLM of your choice (ADR-028); local Python for embed + Chroma |
 
 | 8 | Neo-brutalism dark UI — no shadcn |
 
@@ -108,14 +108,15 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | 17 | API: REST + SSE for jobs |
 
-| 18 | Q&A: strict grounding — refuse when retrieval weak |
+| 18 | Q&A: strict grounding; answered / partial / not_found (ADR-027) |
 
-| 19 | RAG: hybrid retrieve + Gemini LLM rerank |
+| 19 | RAG: hybrid retrieve + local reranker (ADR-027) |
 
 | 20 | Frontend: TanStack Query + pnpm + Zod |
 
 | 21 | Monorepo: `backend/` + `frontend/` + `docs/` |
-| 22 | Persona memory: two-stage router (heuristics → Gemini on ambiguous); person-first retrieval with group fallback; post-generation factual validation (max 1 retry) |
+| 22 | Persona: plan → evidence → answer → check, max 1 rewrite; no evidence = say so directly, never stall (ADR-027) |
+| 23 | The operator picks who they are per workspace; paid extras (fact extraction, judged evals) are opt-in |
 
 
 

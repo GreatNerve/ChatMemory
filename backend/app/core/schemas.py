@@ -1,3 +1,4 @@
+from app.core.config import ProviderId
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 from pydantic.alias_generators import to_camel
@@ -68,6 +69,12 @@ class TopSpeaker(ApiModel):
 
 class WorkspaceDetail(WorkspaceSummary):
     top_speakers: list[TopSpeaker] = Field(default_factory=list)
+    # The member the operator says they are; personas then talk to that person.
+    operator_person_id: str | None = None
+
+
+class OperatorUpdate(ApiModel):
+    person_id: str | None = None
 
 
 class ActivityBucket(ApiModel):
@@ -95,7 +102,7 @@ class HeatmapCell(ApiModel):
 class ResponseTimeBucket(ApiModel):
     """One bar in the per-person response-time histogram."""
 
-    label: str  # e.g. "<1m", "1–5m"
+    label: str  # e.g. "Instant <1m"
     count: int
 
 
@@ -108,6 +115,10 @@ class PersonAnalytics(ApiModel):
     avg_response_seconds: float | None = None
     median_response_seconds: float | None = None
     avg_response_label: str | None = None
+    typical_pickup_reply: float | None = None
+    typical_pickup_reply_label: str | None = None
+    typical_burst_reply: float | None = None
+    typical_burst_reply_label: str | None = None
     replies_given: int = 0
     replies_received: int = 0
     initiations: int = 0
@@ -128,6 +139,10 @@ class PairAnalytics(ApiModel):
     b_to_a_replies: int = 0
     avg_response_seconds: float | None = None
     avg_response_label: str | None = None
+    typical_pickup_reply: float | None = None
+    typical_pickup_reply_label: str | None = None
+    typical_burst_reply: float | None = None
+    typical_burst_reply_label: str | None = None
     connection_score: float = 0
 
 
@@ -184,7 +199,7 @@ class PersonDetail(PersonSummary):
     topic_map: str | None = None
     # Behavioral stimulus→response patterns as 3-5 bulleted lines.
     response_patterns: str | None = None
-    # Curated paired exchange samples showing authentic voice range (algorithmic, no Gemini).
+    # Curated paired exchange samples showing authentic voice range (algorithmic, no LLM).
     voice_samples: list[dict] | None = None
     # How this person handles stress, offers support, and reacts to conflict (max 3 sentences).
     emotional_profile: str | None = None
@@ -208,7 +223,7 @@ class AskRequest(ApiModel):
 
 
 class AskResponse(ApiModel):
-    status: Literal["answered", "not_found"]
+    status: Literal["answered", "partial", "not_found"]
     answer: str | None = None
     reason: str | None = None
     citations: list[Citation] = Field(default_factory=list)
@@ -229,8 +244,8 @@ class ChatMessage(ApiModel):
 class PersonaChatRequest(ApiModel):
     message: str
     history: list[ChatMessage] = Field(default_factory=list)
-    previous_interaction_id: str | None = None
     conversation_summary: str | None = None
+    realistic_timing: bool = False
 
 
 class PersonaSummarizeRequest(ApiModel):
@@ -244,25 +259,22 @@ class PersonaSummarizeResponse(ApiModel):
 
 
 class PersonaChatDebugMeta(ApiModel):
-    """Routing + retrieval debug data emitted with each persona reply.
+    """How a persona reply was grounded, for the thinking panel."""
 
-    All fields are optional — callers must handle absent keys gracefully
-    (debug data may be absent on error paths or legacy non-graph calls).
-    """
-
-    route: str | None = None              # "casual" | "memory" | "ambiguous"
-    needs_history: bool | None = None
-    needs_rewrite: bool | None = None
-    rewritten_query: str | None = None    # standalone query used for retrieval
-    search_queries: list[str] | None = None  # all queries sent to BM25/Chroma
-    blocks_retrieved: int | None = None   # number of memory blocks injected
+    intent: Literal["small_talk", "opinion", "fact", "summary"]
+    answerability: Literal["supported", "partial", "none", "not_factual"]
+    search_queries: list[str] | None = None
+    evidence_count: int = 0
+    attempts: int = 1
+    source_message_ids: list[str] = Field(default_factory=list)
+    usual_reply_seconds: float | None = None
+    usual_reply_label: str | None = None
 
 
 class PersonaChatResponse(ApiModel):
     reply: str
     model: str
-    interaction_id: str | None = None
-    debug_meta: PersonaChatDebugMeta | None = None
+    debug_meta: PersonaChatDebugMeta
 
 
 class JobSnapshot(ApiModel):
@@ -279,6 +291,18 @@ class JobSnapshot(ApiModel):
     eta_seconds: int | None = None
 
 
+class LlmChoice(ApiModel):
+    provider: ProviderId
+    model: str = Field(min_length=1, max_length=100)
+    fast_model: str = Field(min_length=1, max_length=100)
+
+
+class LlmProvider(LlmChoice):
+    label: str
+    key_env: str  # the name of the .env variable, never its value
+    configured: bool
+
+
 class SettingsResponse(ApiModel):
     data_root: str
     embed_model: str
@@ -288,14 +312,16 @@ class SettingsResponse(ApiModel):
     gpu_available: bool = True
     gpu_busy: bool = False
     active_job_id: str | None = None
-    gemini_configured: bool = False
-    gemini_model: str = "gemini-3.5-flash"
+    llm: LlmChoice
+    llm_configured: bool = False
+    llm_providers: list[LlmProvider]
     # When False the frontend defaults to output-only in the ThinkingPanel.
     thinking_show_input: bool = False
 
 
 class SettingsUpdate(ApiModel):
     data_root: str | None = None
+    llm: LlmChoice | None = None
 
 
 class HealthResponse(ApiModel):
@@ -303,7 +329,7 @@ class HealthResponse(ApiModel):
     data_root_writable: bool
     ml_stack_available: bool = True
     ml_stack_error: str | None = None
-    gemini_configured: bool = False
+    llm_configured: bool = False
     embed_ready: bool = False
 
 

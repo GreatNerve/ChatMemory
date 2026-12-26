@@ -1,6 +1,6 @@
-from app.core.schemas import PersonaChatDebugMeta, PersonDetail, SampleMessage, StyleProfile
+from app.core.schemas import PersonDetail, SampleMessage, StyleProfile
 from app.prompts.persona_chat import conversation_partner_block, linguistic_style_rules_block
-from app.services.persona_chat import _chat_messages, _solo_examples, build_system_prompt
+from app.services.persona_chat import _find_partner, _solo_examples, build_system_prompt
 
 
 def test_build_system_prompt_includes_examples():
@@ -24,19 +24,6 @@ def test_build_system_prompt_includes_examples():
     assert "not as an ai" in prompt.lower()
 
 
-def test_build_system_prompt_includes_memory_block():
-    person = PersonDetail(
-        id="p1",
-        display_name="Kritika",
-        message_count=100,
-        style_profile=StyleProfile(),
-    )
-    memory = ["Kritika: Goa trip december mein plan tha\nFriend: hn sahi"]
-    prompt = build_system_prompt(person, [], [], memory_blocks=memory)
-    assert "RELEVANT PAST CHAT" in prompt
-    assert "Goa trip" in prompt
-
-
 def test_build_system_prompt_includes_active_listening_style():
     """When active_listening_style is set, build_system_prompt includes it in the output."""
     person = PersonDetail(
@@ -52,7 +39,6 @@ def test_build_system_prompt_includes_active_listening_style():
     )
     prompt = build_system_prompt(person, [], [])
     assert "bc yaar" in prompt
-    assert "mirror this in how you react" in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -173,14 +159,11 @@ def test_build_system_prompt_with_partner_includes_block():
             "hinglishRatio": 0.10,
         },
     }]
-    prompt = build_system_prompt(person, [], [], partners=partners)
+    prompt = build_system_prompt(person, [], [], partner=partners[0])
     assert "CONVERSATION PARTNER" in prompt
     assert "Dheeraj Sharma" in prompt
     assert "Pragmatic and caring" in prompt
-    # Partner block must appear BEFORE REPLY RULES
-    partner_pos = prompt.index("CONVERSATION PARTNER")
-    rules_pos = prompt.index("REPLY RULES")
-    assert partner_pos < rules_pos
+    assert prompt.index("CONVERSATION PARTNER") < prompt.index("HOW TO ANSWER")
 
 
 def test_build_system_prompt_no_partners_omits_block():
@@ -227,7 +210,7 @@ def test_build_system_prompt_linguistic_style_fallback_samples():
     )
     prompt = build_system_prompt(person, [], [])
     assert "LINGUISTIC STYLE" in prompt
-    assert "THEIR REAL MESSAGES" in prompt
+    assert "REAL MESSAGES" in prompt
     assert "do not invent a different register" in prompt
 
 
@@ -253,34 +236,61 @@ def test_linguistic_style_rules_block_weak_gender_hint():
     assert "Still follow exact forms from samples" in block
 
 
-def test_chat_messages_includes_conversation_summary(monkeypatch):
-    person = PersonDetail(
-        id="p1",
-        display_name="Kritika",
-        message_count=100,
-        ollama_model_name="gemini",
-        style_profile=StyleProfile(),
-    )
+def _person(**fields) -> PersonDetail:
+    base = {"id": "p1", "display_name": "Asha", "message_count": 300, "style_profile": StyleProfile()}
+    return PersonDetail(**{**base, **fields})
 
-    # _build_context now returns 8-tuple:
-    # (system, solo, convo, context_ms, used_memory, memory_blocks, rewritten_query, debug_meta)
-    def fake_build_context(*_args, **_kwargs):
-        return "BASE SYSTEM", [], [], 1.0, False, [], "", PersonaChatDebugMeta()
 
-    monkeypatch.setattr(
-        "app.services.persona_chat._build_context",
-        fake_build_context,
-    )
+def test_group_chat_does_not_guess_who_is_typing():
+    partners = [{"displayName": "Ben", "styleProfile": {}}, {"displayName": "Chirag", "styleProfile": {}}]
+    prompt = build_system_prompt(_person(), ["hn"], [], partner=_find_partner(partners, None))
+    assert "talking to: Ben" not in prompt
+    assert "talking to: someone from the chat" in prompt
 
-    # _chat_messages now returns (turns, memory_blocks, debug_meta)
-    turns, memory_blocks, _ = _chat_messages(
-        "ws1",
-        person,
-        [{"role": "user", "content": "hi"}],
-        "hello",
-        conversation_summary="They discussed weekend plans earlier.",
-    )
-    system = turns[0]["content"]
-    assert "Earlier in this conversation (summarized):" in system
-    assert "weekend plans" in system
-    assert memory_blocks == []
+
+def test_chosen_operator_is_who_the_persona_talks_to():
+    partners = [{"id": "b", "displayName": "Ben"}, {"id": "c", "displayName": "Chirag"}]
+    prompt = build_system_prompt(_person(), ["hn"], [], partner=_find_partner(partners, "c"))
+    assert "talking to: Chirag" in prompt
+
+
+def test_prompt_never_orders_vagueness():
+    prompt = build_system_prompt(_person(), ["hn"], [])
+    assert "kuch tha shayad" not in prompt
+    assert "reply vaguely" not in prompt
+
+
+def test_long_profile_keeps_personality_and_drops_least_important(monkeypatch):
+    from app.core.config import get_settings
+
+    monkeypatch.setattr(get_settings(), "persona_profile_token_budget", 900)
+    person = _person(personality_notes="dry wit " * 40, chat_analysis="pattern " * 600)
+    prompt = build_system_prompt(person, ["hn"], [])
+    assert "dry wit" in prompt
+    assert "CHAT PATTERNS" not in prompt
+
+
+def test_stream_sends_stages_before_the_turn_finishes(monkeypatch):
+    from app.core.schemas import PersonaChatDebugMeta
+    from app.services import persona_chat
+    import json
+    import threading
+
+    release = threading.Event()
+
+    def fake_turn(*_args, on_stage, **_kwargs):
+        on_stage({"type": "stage", "stage": "plan", "status": "running"})
+        assert release.wait(5), "stage was not delivered while the turn was running"
+        return ["12 july", "ok?"], PersonaChatDebugMeta(intent="fact", answerability="supported")
+
+    monkeypatch.setattr(persona_chat, "run_turn", fake_turn)
+    monkeypatch.setattr(persona_chat, "_BURST_PAUSE", 0)
+    monkeypatch.setattr(persona_chat, "_WORD_DELAY", 0)
+    events = []
+    for raw in persona_chat.sse_stream("ws", _person(), [], "kab?"):
+        events.append(json.loads(raw.removeprefix("data: ")))
+        if events[-1].get("stage") == "plan":
+            release.set()
+    assert "".join(e.get("token", "") for e in events) == "12 julyok?"
+    assert {"msg_break": True} in events
+    assert events[-1]["debugMeta"]["answerability"] == "supported"

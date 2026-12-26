@@ -265,6 +265,30 @@ Architecture Decision Records from product grill. New decisions append at bottom
 
 ---
 
+## ADR-027: Checked evidence instead of vague recall
+
+**Status:** Accepted (supersedes ADR-014, amends ADR-013 and ADR-026)
+
+**Context:** Personas stalled because hits never matched the timeline, distances were read as similarities, and the prompt ordered vagueness.
+
+**Decision:** Content-derived message ids; one date order per file; rank fusion; conversation chunks; local `bge-reranker-v2-m3`; typed Gemini output; rule-based guardrails with one rewrite; stateless calls (`store=false`). Fact extraction and judged evals are opt-in because they cost calls.
+
+**Consequences:** Workspaces indexed before this need **Rebuild index** once (it backs up first and keeps personas). `previousInteractionId` is gone.
+
+---
+
+## ADR-028: Any hosted model behind one interface
+
+**Status:** Accepted (amends ADR-021)
+
+**Context:** Every LLM call was tied to Gemini.
+
+**Decision:** `app/services/llm/` exposes `chat` and `generate_structured`. Adapters use the official SDKs: `google-genai`, `anthropic`, and `openai` for OpenAI, Grok (xAI) and Groq through the Responses API. The provider is a setting; embeddings and reranking stay local. No LangChain or LiteLLM, because two functions need no framework.
+
+**Consequences:** Personas and indexes work with every provider, so switching needs no retraining. Chats go to whichever provider is selected. `store=false` is sent where supported; providers may still keep abuse logs.
+
+---
+
 ## Template for new ADRs
 
 ```

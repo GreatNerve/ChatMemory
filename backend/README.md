@@ -16,7 +16,7 @@ cd backend
 
 cp .env.example .env
 
-# Set GEMINI_API_KEY in .env
+# Set the API key for your provider in .env
 
 uv sync
 
@@ -50,11 +50,13 @@ Defender folder exclusions are **not enough** if **Smart App Control** is On.
 
 
 
-Embeddings use **sentence-transformers** (`intfloat/multilingual-e5-large`) locally. Q&A uses **LangChain** + **Google Gemini** (Interactions API via `GEMINI_API_KEY`). Persona chat streams from `gemini.py` directly.
+Embeddings use **sentence-transformers** (`intfloat/multilingual-e5-large`) locally. Q&A and persona chat use the provider in `LLM_PROVIDER`: Gemini, OpenAI, Claude, Grok (`xai`) or Groq. Switch it in `.env` or on the Settings page.
+
+Tests are free and offline: `uv run pytest`. To check a real key: `uv run python -m evals.smoke --yes` (2 small paid calls).
 
 
 
-Get an API key: [Google AI Studio](https://aistudio.google.com/apikey)
+Get an API key: [Gemini](https://aistudio.google.com/apikey) · [OpenAI](https://platform.openai.com/api-keys) · [Claude](https://platform.claude.com/settings/keys) · [Grok](https://console.x.ai) · [Groq](https://console.groq.com/keys)
 
 
 

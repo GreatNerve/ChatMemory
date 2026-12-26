@@ -15,22 +15,14 @@ interface ThinkingPanelProps {
   onToggleOutputOnly: () => void;
 }
 
-// Pipeline order for consistent display — matches the graph execution order.
-const STAGE_ORDER: StageEvent["stage"][] = [
-  "route",
-  "classify",
-  "rewrite",
-  "retrieve",
-  "generate",
-];
+// Pipeline order for consistent display; matches the graph execution order.
+const STAGE_ORDER: StageEvent["stage"][] = ["plan", "retrieve", "generate", "check"];
 
-// Human-readable labels for each stage name.
 const STAGE_LABELS: Record<StageEvent["stage"], string> = {
-  route: "ROUTE",
-  classify: "CLASSIFY",
-  rewrite: "REWRITE",
-  retrieve: "RETRIEVE",
-  generate: "GENERATE",
+  plan: "PLAN",
+  retrieve: "SEARCH",
+  generate: "WRITE",
+  check: "CHECK",
 };
 
 // ── Internal helpers ─────────────────────────────────────────────────────────
@@ -38,39 +30,20 @@ const STAGE_LABELS: Record<StageEvent["stage"], string> = {
 /** Derive a compact one-line output summary for the collapsed stage row. */
 function stageSummary(stage: StageEvent["stage"], output: Record<string, unknown> | null): string {
   if (!output) return "";
+  const time = typeof output.ms === "number" ? ` · ${(output.ms / 1000).toFixed(1)}s` : "";
   switch (stage) {
-    case "route":
-      // e.g. → ambiguous
-      return `→ ${output.route ?? "?"}`;
-    case "classify": {
-      // Show only the true flags + query count: → needs_history · needs_rewrite · 4 queries
-      const sq = Array.isArray(output.search_queries) ? output.search_queries.length : 0;
-      const flags: string[] = [];
-      if (output.needs_history) flags.push("needs_history");
-      if (output.needs_rewrite) flags.push("needs_rewrite");
-      flags.push(`${sq} quer${sq === 1 ? "y" : "ies"}`);
-      return `→ ${flags.join(" · ")}`;
+    case "plan": {
+      const queries = Array.isArray(output.queries) ? output.queries.length : 0;
+      return `→ ${output.intent ?? "?"}${queries ? ` · ${queries} searches` : ""}${time}`;
     }
-    case "rewrite": {
-      // e.g. → "internship location city…"
-      const rq = typeof output.rewritten_query === "string" ? output.rewritten_query : "";
-      return rq ? `→ "${rq.slice(0, 40)}${rq.length > 40 ? "…" : ""}"` : "→ skipped";
-    }
-    case "retrieve": {
-      // e.g. → 5 blocks · top: "she was working at EY as an intern…"
-      const blocks = typeof output.blocks_retrieved === "number" ? output.blocks_retrieved : 0;
-      const snip = typeof output.top_snippet === "string" ? output.top_snippet : null;
-      if (snip) {
-        const truncated = snip.slice(0, 40) + (snip.length > 40 ? "…" : "");
-        return `→ ${blocks} block${blocks !== 1 ? "s" : ""} · top: "${truncated}"`;
-      }
-      return `→ ${blocks} block${blocks !== 1 ? "s" : ""}`;
-    }
+    case "retrieve":
+      return `→ ${output.evidence ?? 0} pieces of evidence${time}`;
     case "generate":
-      // e.g. → 50 chars
-      return `→ ${output.response_length ?? 0} chars`;
-    default:
-      return "";
+      return `→ ${output.answerability ?? "?"}${output.attempt === 2 ? " · rewritten" : ""}${time}`;
+    case "check": {
+      const issues = Array.isArray(output.issues) ? output.issues.length : 0;
+      return `→ ${issues ? `${issues} problem${issues === 1 ? "" : "s"} found` : "ok"}${time}`;
+    }
   }
 }
 

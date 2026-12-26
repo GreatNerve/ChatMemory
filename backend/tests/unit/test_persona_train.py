@@ -4,7 +4,7 @@ Tests cover:
 - _build_paired_exchanges: the core helper that pairs target messages with preceding
   other-sender messages for relational-context training.
 - refresh_person_personality / refresh_person_listening_style: verify that the paired
-  exchange format flows through to the Gemini prompt.
+  exchange format flows through to the LLM prompt.
 - update_person_record: race-condition protection (per-file lock, atomic write, .bak fallback).
 """
 
@@ -165,15 +165,15 @@ class TestBuildPairedExchanges:
 
 
 # ---------------------------------------------------------------------------
-# _select_voice_samples — algorithmic voice sample selection (no Gemini)
+# _select_voice_samples — algorithmic voice sample selection (no LLM)
 # ---------------------------------------------------------------------------
 
 class TestSelectVoiceSamples:
-    """Algorithmic voice sample selection: cluster → pick → cap → Gemini label → filter."""
+    """Algorithmic voice sample selection: cluster → pick → cap → LLM label → filter."""
 
     @pytest.fixture(autouse=True)
     def _mock_label_voice_samples(self, monkeypatch):
-        """Patch _label_voice_samples so tests never make real Gemini calls.
+        """Patch _label_voice_samples so tests never make real LLM calls.
 
         Returns a simple list of generic labels in the same order as the input
         exchanges so the rest of the pipeline (context assignment, dedup) still works.
@@ -347,7 +347,7 @@ class TestSelectVoiceSamples:
 # ---------------------------------------------------------------------------
 
 class TestRefreshPersonPersonalityUsesPairedFormat:
-    """Verify that the paired exchange format reaches the Gemini prompt."""
+    """Verify that the paired exchange format reaches the LLM prompt."""
 
     def test_prompt_contains_exchange_format(self, tmp_path, monkeypatch):
         """Personality extraction prompt must include '[Sender]:' style exchanges."""
@@ -407,14 +407,14 @@ class TestRefreshPersonPersonalityUsesPairedFormat:
             lambda wid: fake_timeline,
         )
 
-        # Capture the prompt sent to Gemini.
+        # Capture the prompt sent to LLM.
         captured_prompts: list[str] = []
 
-        def fake_chat(messages, temperature=0.4):
-            captured_prompts.append(messages[0]["content"])
+        def fake_chat(prompt, temperature=0.4):
+            captured_prompts.append(prompt)
             return "Kratika is enthusiastic and direct."
 
-        monkeypatch.setattr("app.services.workspace.gemini_service.chat", fake_chat)
+        monkeypatch.setattr("app.services.workspace.llm_service.chat", fake_chat)
         monkeypatch.setattr(
             "app.services.workspace._rate_limiter.acquire", lambda tokens: None
         )
@@ -425,7 +425,7 @@ class TestRefreshPersonPersonalityUsesPairedFormat:
         from app.services.workspace import refresh_person_personality
         refresh_person_personality(ws_id, person_id)
 
-        assert captured_prompts, "Gemini was never called"
+        assert captured_prompts, "LLM was never called"
         prompt = captured_prompts[0]
         # Paired exchange format uses [Sender]: pattern.
         assert "[Dheeraj]:" in prompt
@@ -495,18 +495,18 @@ class TestRefreshPersonListeningStyleUsesPairedFormat:
 
         captured_prompts: list[str] = []
 
-        def fake_chat(messages, temperature=0.3):
-            captured_prompts.append(messages[0]["content"])
+        def fake_chat(prompt, temperature=0.3):
+            captured_prompts.append(prompt)
             return "Kratika asks clarifying questions."
 
-        monkeypatch.setattr("app.services.workspace.gemini_service.chat", fake_chat)
+        monkeypatch.setattr("app.services.workspace.llm_service.chat", fake_chat)
         monkeypatch.setattr("app.services.workspace._rate_limiter.acquire", lambda tokens: None)
         monkeypatch.setattr("app.services.workspace._rate_limiter.record", lambda tokens: None)
 
         from app.services.workspace import refresh_person_listening_style
         refresh_person_listening_style(ws_id, person_id)
 
-        assert captured_prompts, "Gemini was never called"
+        assert captured_prompts, "LLM was never called"
         prompt = captured_prompts[0]
         # The other person's message must appear in the prompt.
         assert "Yaar bura lag raha hai aaj" in prompt or "[Dheeraj]:" in prompt

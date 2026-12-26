@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from app.core.config import get_settings
+from app.core.dates import in_date_range
 from app.core.paths import workspace_path
 from app.services.embed import _cosine_similarity, normalize_vector
 from app.services.parser.whatsapp import Message, non_system_messages
@@ -91,6 +92,14 @@ def _save_file_chunks(workspace_id: str, chunks: list[dict[str, Any]]) -> None:
     )
 
 
+def reset_index(workspace_id: str) -> None:
+    """Clear the vector index before a reindex (the file store is overwritten anyway)."""
+    if not _uses_file_index(workspace_id):
+        from app.services import chroma as chroma_service
+
+        chroma_service.reset_collection(workspace_id)
+
+
 def upsert_messages(
     workspace_id: str,
     messages: list[Message],
@@ -134,14 +143,11 @@ def semantic_search(
         query = normalize_vector(query_embedding)
         scored: list[tuple[float, dict[str, Any]]] = []
         for row in _load_file_chunks(workspace_id):
-            ts = row.get("timestamp", "")
             if person_id and row.get("personId") != person_id:
                 continue
             if speaker and row.get("speaker") != speaker:
                 continue
-            if date_from and ts < date_from:
-                continue
-            if date_to and ts > date_to:
+            if not in_date_range(row.get("timestamp", ""), date_from, date_to):
                 continue
             score = _cosine_similarity(query, row.get("embedding", []))
             scored.append((score, row))

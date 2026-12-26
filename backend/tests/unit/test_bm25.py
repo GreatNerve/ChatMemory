@@ -4,7 +4,6 @@ Tests:
   - test_scorer_scores_correctly  — _Bm25Scorer ranks and filters results as expected
   - test_bm25_search_returns_correct_top_k — Bm25Index.search correctness + top-k cap
 """
-import pytest
 
 from app.services.bm25 import (
     Bm25Index,
@@ -116,3 +115,14 @@ def test_bm25_search_returns_correct_top_k():
         assert "timestamp" in r
         assert "snippet" in r
         assert "score" in r
+
+
+def test_bm25_search_filters_before_top_k():
+    corpus = [
+        {"messageId": "a", "speaker": "A", "timestamp": "2024-03-01T10:00:00", "text": "goa goa"},
+        {"messageId": "b", "speaker": "B", "timestamp": "2024-03-05T18:00:00", "text": "goa plan ok"},
+    ]
+    index = Bm25Index(corpus)
+    assert [h["message_id"] for h in index.search("goa", 1, speaker="B")] == ["b"]
+    in_range = index.search("goa", 1, date_from="2024-03-05", date_to="2024-03-05")
+    assert [h["message_id"] for h in in_range] == ["b"]

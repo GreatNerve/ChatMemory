@@ -34,10 +34,10 @@ _DAY_LABELS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 # Response-time histogram bins: (lo_sec, hi_sec, display_label).
 # Lower bound inclusive, upper exclusive.
 _RT_BINS: list[tuple[float, float, str]] = [
-    (0, 60, "<1m"),
-    (60, 300, "1–5m"),
-    (300, 1800, "5–30m"),
-    (1800, float("inf"), "30m+"),
+    (0, 60, "Instant <1m"),
+    (60, 300, "Active 1–5m"),
+    (300, 1800, "Slow 5–30m"),
+    (1800, float("inf"), "Late 30m+"),
 ]
 
 
@@ -51,7 +51,7 @@ def _hour_label(hour: int) -> str:
     return f"{hour - 12} PM"
 
 
-def _format_seconds(seconds: float | None) -> str | None:
+def format_seconds(seconds: float | None) -> str | None:
     if seconds is None:
         return None
     if seconds < 60:
@@ -353,13 +353,13 @@ def compute_analytics(
                 "avgMessageLength": median_len,
                 "avgResponseSeconds": compat_rt,
                 "medianResponseSeconds": compat_rt,
-                "avgResponseLabel": _format_seconds(compat_rt),
+                "avgResponseLabel": format_seconds(compat_rt),
                 # typicalPickupReply: median gap until they reply after a break
                 "typicalPickupReply": pickup_rt,
-                "typicalPickupReplyLabel": _format_seconds(pickup_rt),
+                "typicalPickupReplyLabel": format_seconds(pickup_rt),
                 # typicalBurstReply: median gap during active back-and-forth
                 "typicalBurstReply": burst_rt,
-                "typicalBurstReplyLabel": _format_seconds(burst_rt),
+                "typicalBurstReplyLabel": format_seconds(burst_rt),
                 "repliesGiven": replies_given.get(sender, 0),
                 "repliesReceived": replies_received.get(sender, 0),
                 "initiations": initiations.get(sender, 0),
@@ -417,12 +417,12 @@ def compute_analytics(
                 "bToAReplies": ba,
                 # Backward-compat fields now use pickup reply timing.
                 "avgResponseSeconds": pickup_pair_rt,
-                "avgResponseLabel": _format_seconds(pickup_pair_rt),
+                "avgResponseLabel": format_seconds(pickup_pair_rt),
                 # New fields.
                 "typicalPickupReply": pickup_pair_rt,
-                "typicalPickupReplyLabel": _format_seconds(pickup_pair_rt),
+                "typicalPickupReplyLabel": format_seconds(pickup_pair_rt),
                 "typicalBurstReply": burst_pair_rt,
-                "typicalBurstReplyLabel": _format_seconds(burst_pair_rt),
+                "typicalBurstReplyLabel": format_seconds(burst_pair_rt),
                 "connectionScore": connection,
             }
         )
@@ -439,7 +439,7 @@ def compute_analytics(
             "busiestDay": _DAY_LABELS[busiest_day_idx] if busiest_day_idx is not None else None,
             # Backward-compat group response time, now session-aware.
             "avgResponseSeconds": group_pickup_rt,
-            "avgResponseLabel": _format_seconds(group_pickup_rt),
+            "avgResponseLabel": format_seconds(group_pickup_rt),
             "medianMessagesPerDay": round(total / span_days, 1),
             "activeHours": _top_buckets(dict(hour_counts), hour_labels, 5),
             "activeDays": _top_buckets(dict(day_counts), day_labels, 7),

@@ -74,7 +74,7 @@ Legacy installs may still have `lora/{personId}/` from older LoRA training — *
   "firstSeen": "2023-01-01T12:00:00",
   "lastSeen": "2026-06-01T18:00:00",
   "personaStatus": "ready_model",
-  "ollamaModelName": "gemini-3.5-flash",
+  "ollamaModelName": "gemini",
   "lastTrainJobId": "uuid",
   "lastTrainAt": "2026-06-24T11:00:00Z",
   "styleProfile": {

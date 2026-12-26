@@ -1,7 +1,8 @@
 from dataclasses import dataclass, field
 from datetime import datetime
+import hashlib
+from itertools import pairwise
 import re
-import uuid
 
 
 @dataclass
@@ -41,30 +42,35 @@ def _normalize_time_part(time_part: str) -> str:
     return time_part.replace("\u202f", " ").replace("\u00a0", " ").strip()
 
 
-def _parse_datetime(date_part: str, time_part: str) -> datetime:
+def _detect_day_first(date_parts: list[str]) -> bool:
+    """Decide D/M vs M/D once per file; a per-line guess swaps ambiguous dates."""
+    dates = [(int(a), int(b), int(y)) for a, b, y in (d.split("/") for d in date_parts)]
+    over_12_first = sum(a > 12 for a, _, _ in dates)
+    over_12_second = sum(b > 12 for _, b, _ in dates)
+    if over_12_first != over_12_second:
+        return over_12_first > over_12_second
+
+    # Exports are chronological, so the right order has fewer backward jumps.
+    def backward_jumps(keys: list[tuple[int, int, int]]) -> int:
+        return sum(later < earlier for earlier, later in pairwise(keys))
+
+    day_first = backward_jumps([(y, b, a) for a, b, y in dates])
+    month_first = backward_jumps([(y, a, b) for a, b, y in dates])
+    return day_first <= month_first
+
+
+def _parse_datetime(date_part: str, time_part: str, *, day_first: bool) -> datetime:
     time_part = _normalize_time_part(time_part)
     combo = f"{date_part} {time_part}"
-    formats = [
-        "%d/%m/%Y %H:%M",
-        "%d/%m/%Y %H:%M:%S",
-        "%m/%d/%Y %H:%M",
-        "%m/%d/%Y %H:%M:%S",
-        "%d/%m/%Y %I:%M %p",
-        "%m/%d/%Y %I:%M %p",
-        "%d/%m/%Y %I:%M:%S %p",
-        "%m/%d/%Y %I:%M:%S %p",
-        "%d/%m/%y %H:%M",
-        "%m/%d/%y %H:%M",
-        "%d/%m/%y %I:%M %p",
-        "%m/%d/%y %I:%M %p",
-        "%d/%m/%y %I:%M:%S %p",
-        "%m/%d/%y %I:%M:%S %p",
-    ]
-    for fmt in formats:
-        try:
-            return datetime.strptime(combo, fmt)
-        except ValueError:
-            continue
+    # The other order is only a fallback for a stray line that is invalid in this one.
+    orders = ("%d/%m", "%m/%d") if day_first else ("%m/%d", "%d/%m")
+    for order in orders:
+        for year in ("%y", "%Y"):
+            for time_fmt in ("%H:%M", "%H:%M:%S", "%I:%M %p", "%I:%M:%S %p"):
+                try:
+                    return datetime.strptime(combo, f"{order}/{year} {time_fmt}")
+                except ValueError:
+                    continue
     raise ValueError(f"Unparseable datetime: {date_part} {time_part}")
 
 
@@ -88,24 +94,14 @@ def _detect_format(lines: list[str]) -> str:
     return "android"
 
 
-def _append_message(
-    messages: list[Message],
-    *,
-    date_part: str,
-    time_part: str,
-    rest: str,
-) -> Message:
-    ts = _parse_datetime(date_part, time_part)
-    sender, body, is_system = _split_sender_body(rest)
-    msg = Message(
-        id=str(uuid.uuid4()),
-        timestamp=ts,
-        sender=sender,
-        text=body,
-        is_system=is_system,
-    )
-    messages.append(msg)
-    return msg
+def _assign_stable_ids(messages: list[Message], stamps: list[str]) -> None:
+    """Content-derived ids, so index hits resolve against a re-parsed timeline."""
+    seen: dict[str, int] = {}
+    for msg, stamp in zip(messages, stamps, strict=True):
+        key = f"{stamp}\x1f{msg.sender}\x1f{msg.text}"
+        occurrence = seen.get(key, 0)
+        seen[key] = occurrence + 1
+        msg.id = hashlib.sha256(f"{key}\x1f{occurrence}".encode()).hexdigest()[:32]
 
 
 def parse_whatsapp_export(text: str) -> ParseResult:
@@ -114,30 +110,34 @@ def parse_whatsapp_export(text: str) -> ParseResult:
         return ParseResult()
 
     fmt = _detect_format(lines)
-    messages: list[Message] = []
-    current: Message | None = None
-
     line_re = _IOS_LINE_RE if fmt == "ios" else _ANDROID_LINE_RE
+    cleaned = [raw_line.strip("\ufeff").rstrip() for raw_line in lines]
+    headers = [line_re.match(line) for line in cleaned]
+    day_first = _detect_day_first([m.group(1) for m in headers if m])
 
-    for raw_line in lines:
-        line = raw_line.strip("\ufeff").rstrip()
+    messages: list[Message] = []
+    stamps: list[str] = []
+    for line, header in zip(cleaned, headers, strict=True):
         if not line:
             continue
-
-        m = line_re.match(line)
-        if m:
-            date_part, time_part, rest = m.groups()
-            current = _append_message(
-                messages,
-                date_part=date_part,
-                time_part=time_part,
-                rest=rest,
+        if header:
+            date_part, time_part, rest = header.groups()
+            sender, body, is_system = _split_sender_body(rest)
+            messages.append(
+                Message(
+                    id="",
+                    timestamp=_parse_datetime(date_part, time_part, day_first=day_first),
+                    sender=sender,
+                    text=body,
+                    is_system=is_system,
+                )
             )
-            continue
-
-        if current is not None:
+            stamps.append(f"{date_part} {_normalize_time_part(time_part)}")
+        elif messages:
+            current = messages[-1]
             current.text = f"{current.text}\n{line}" if current.text else line
 
+    _assign_stable_ids(messages, stamps)
     return ParseResult(messages=messages, format=fmt)
 
 

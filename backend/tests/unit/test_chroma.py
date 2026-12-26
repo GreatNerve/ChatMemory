@@ -1,9 +1,7 @@
-from datetime import datetime
-
-import pytest
-
 from app.services import chroma as chroma_service
 from app.services.parser.whatsapp import Message
+from datetime import datetime
+import pytest
 
 
 @pytest.fixture
@@ -54,6 +52,16 @@ def test_chroma_upsert_and_semantic_search(tmp_path, monkeypatch, mock_embed):
     assert len(hits) >= 1
     assert hits[0]["message_id"] == "msg-a"
     assert hits[0]["speaker"] == "Rahul"
+
+    # Score is a similarity: the exact match is highest, the orthogonal one is ~0.
+    assert hits[0]["score"] == pytest.approx(1.0, abs=1e-4)
+    assert hits[1]["score"] == pytest.approx(0.0, abs=1e-4)
+
+    # Filters apply before top_k, and a date-only upper bound includes that whole day.
+    dated = chroma_service.semantic_search(
+        ws_id, [1.0, 0.0, 0.0], top_k=1, date_from="2024-03-13", date_to="2024-03-13"
+    )
+    assert [h["message_id"] for h in dated] == ["msg-b"]
 
     by_person = chroma_service.messages_for_person(ws_id, "person-2")
     assert len(by_person) == 1

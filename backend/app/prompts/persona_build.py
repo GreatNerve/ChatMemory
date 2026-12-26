@@ -2,7 +2,7 @@
 
 All prompts are called at build time (persona_train graph → workspace.py refresh_person_* functions)
 and use the shared rate limiter. Each function returns a single string passed directly to
-``gemini_service.chat([{"role": "user", "content": prompt}], ...)``.
+``llm_service.chat([{"role": "user", "content": prompt}], ...)``.
 
 Training data format
 --------------------
@@ -122,7 +122,7 @@ def persona_extract_chat_analysis_consolidate(
 
 
 def persona_extract_relationship_emotional(name: str, exchanges: str) -> str:
-    """Gemini Call 1 — relationship dynamic + emotional profile as a single JSON object.
+    """LLM Call 1 — relationship dynamic + emotional profile as a single JSON object.
 
     Returns JSON: {"relationshipDynamic": "...", "emotionalProfile": "..."}
     Use paired exchanges so the LLM sees the relational stimulus-response context.
@@ -152,7 +152,7 @@ def persona_extract_relationship_emotional(name: str, exchanges: str) -> str:
 
 
 def persona_extract_typing_fingerprint(name: str, solo_messages: str) -> str:
-    """Gemini Call 2 — structured typing fingerprint as JSON.
+    """LLM Call 2 — structured typing fingerprint as JSON.
 
     ``solo_messages`` is a newline-separated list of only the target person's messages
     (no paired context needed — this is purely surface-pattern extraction).
@@ -216,7 +216,7 @@ def persona_extract_typing_fingerprint(name: str, solo_messages: str) -> str:
 
 
 def persona_extract_response_patterns_topic_map(name: str, exchanges: str) -> str:
-    """Gemini Call 3 — response patterns + topic map as a single JSON object.
+    """LLM Call 3 — response patterns + topic map as a single JSON object.
 
     Returns JSON: {"responsePatterns": "...", "topicMap": "..."}
     Use paired exchanges so the LLM sees the stimulus-response context.
