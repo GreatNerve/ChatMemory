@@ -277,6 +277,18 @@ Architecture Decision Records from product grill. New decisions append at bottom
 
 ---
 
+## ADR-028: Any hosted model behind one interface
+
+**Status:** Accepted (amends ADR-021)
+
+**Context:** Every LLM call was tied to Gemini.
+
+**Decision:** `app/services/llm/` exposes `chat` and `generate_structured`. Adapters use the official SDKs: `google-genai`, `anthropic`, and `openai` for OpenAI, Grok (xAI) and Groq through the Responses API. The provider is a setting; embeddings and reranking stay local. No LangChain or LiteLLM, because two functions need no framework.
+
+**Consequences:** Personas and indexes work with every provider, so switching needs no retraining. Chats go to whichever provider is selected. `store=false` is sent where supported; providers may still keep abuse logs.
+
+---
+
 ## Template for new ADRs
 
 ```

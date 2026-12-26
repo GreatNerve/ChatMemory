@@ -28,7 +28,7 @@ No authentication headers in MVP (local single-operator).
 | 404 | Workspace, person, or job not found |
 | 409 | GPU busy — another heavy job running |
 | 500 | Unexpected server error |
-| 503 | Gemini not configured |
+| 503 | No API key for the selected AI provider |
 
 ### Job statuses (SSE + poll)
 
@@ -196,7 +196,7 @@ GET /workspaces/{workspaceId}/people
 | `thin` | 50–199 messages (train with warning) |
 | `ready` | ≥ 200 messages, no model yet |
 | `training` | Job in progress |
-| `ready_model` | Gemini persona active |
+| `ready_model` | Persona active |
 | `error` | Last train failed |
 
 ---
@@ -215,7 +215,7 @@ GET /workspaces/{workspaceId}/people/{personId}
   "displayName": "Alice",
   "messageCount": 3200,
   "personaStatus": "ready_model",
-  "ollamaModelName": "gemini-3.5-flash",
+  "ollamaModelName": "gemini",
   "styleProfile": {
     "avgMessageLength": 42,
     "emojiRate": 0.12,
@@ -233,7 +233,7 @@ GET /workspaces/{workspaceId}/people/{personId}
 }
 ```
 
-`personalityNotes`, `writingStyleNotes`, and `chatAnalysis` are populated at persona **build** time via Gemini. `null` for personas activated before this feature or when a non-fatal extraction step fails.
+`personalityNotes`, `writingStyleNotes`, and `chatAnalysis` are populated at persona **build** time by the selected AI provider. `null` for personas activated before this feature or when a non-fatal extraction step fails.
 
 ---
 
@@ -296,7 +296,7 @@ POST /workspaces/{workspaceId}/ask
 
 **Response 409** if GPU mutex blocks embed.
 
-`status` can also be `partial`. Gemini plans, answers and checks; search and reranking are local. Synchronous (no SSE).
+`status` can also be `partial`. The selected AI provider plans, answers and checks; search and reranking are local. Synchronous (no SSE).
 
 ### Rebuild index
 
@@ -416,7 +416,7 @@ Same request body as `/chat`.
 
 | Payload | Meaning |
 |---------|---------|
-| `{"status":"thinking"}` | Before Gemini call |
+| `{"status":"thinking"}` | Before the model call |
 | `{"token":"<text>"}` | Word-level token for current bubble |
 | `{"msg_break":true}` | Commit bubble; start next (burst reply) |
 | `{"type":"stage","stage":"plan\|retrieve\|generate\|check","status":"running\|done"}` | Live progress |
@@ -509,8 +509,18 @@ GET /settings
   "gpuAvailable": true,
   "gpuBusy": false,
   "activeJobId": null,
-  "geminiConfigured": true,
-  "geminiModel": "gemini-3.5-flash"
+  "llm": { "provider": "gemini", "model": "gemini-3.5-flash", "fastModel": "gemini-3.5-flash-lite" },
+  "llmConfigured": true,
+  "llmProviders": [
+    {
+      "provider": "openai",
+      "label": "OpenAI",
+      "model": "gpt-6.2-sol",
+      "fastModel": "gpt-6-luna",
+      "keyEnv": "OPENAI_API_KEY",
+      "configured": false
+    }
+  ]
 }
 ```
 
@@ -524,11 +534,14 @@ PUT /settings
 
 ```json
 {
-  "dataRoot": "./data"
+  "dataRoot": "./data",
+  "llm": { "provider": "claude", "model": "claude-opus-5-6", "fastModel": "claude-haiku-5-5" }
 }
 ```
 
-**Response 200** — full settings object.
+`llm` applies at once and is saved in `data/config.json`, over `backend/.env`. Each provider keeps its own model names. Providers: `gemini`, `openai`, `claude`, `xai`, `groq`. API keys are only read from `backend/.env` and never returned.
+
+**Response 200** — full settings object. **400** — that provider has no API key.
 
 ---
 
@@ -545,7 +558,7 @@ GET /health
   "status": "ok",
   "dataRootWritable": true,
   "mlStackAvailable": true,
-  "geminiConfigured": true,
+  "llmConfigured": true,
   "embedReady": true
 }
 ```

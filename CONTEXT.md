@@ -30,11 +30,11 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | Message chunk | One chat line stored and embedded for retrieval (usually 1 WhatsApp message) |
 
-| Persona | Gemini-powered style mimic for a speaker (style profile + samples) |
+| Persona | Style mimic for a speaker (style profile + samples) |
 
 | Q&A | Grounded RAG over chat history with citations |
 
-| Persona chat | Gemini style mimic with optional memory recall from indexed chat (router + validation) |
+| Persona chat | Style mimic with optional memory recall from indexed chat (router + validation) |
 
 | Ingest | Preprocess export → parse → index speakers → embed → Chroma |
 
@@ -54,9 +54,9 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | Backend | FastAPI, uv, LangGraph |
 
-| Reads / Q&A | Chroma + multilingual-e5-large + BM25 + local bge reranker + Gemini answer |
+| Reads / Q&A | Chroma + multilingual-e5-large + BM25 + local bge reranker + hosted LLM answer |
 
-| Persona | Gemini activation (style profile + samples) + optional memory recall at chat time |
+| Persona | LLM activation (style profile + samples) + optional memory recall at chat time |
 
 | Embeddings | `intfloat/multilingual-e5-large` via sentence-transformers (CUDA or CPU) |
 
@@ -86,7 +86,7 @@ Domain and locked decisions. Workflow: [AGENTS.md](./AGENTS.md).
 
 | 6 | Next.js frontend + FastAPI backend — two terminals |
 
-| 7 | Gemini for LLM; local Python for embed + Chroma |
+| 7 | Hosted LLM of your choice (ADR-028); local Python for embed + Chroma |
 
 | 8 | Neo-brutalism dark UI — no shadcn |
 

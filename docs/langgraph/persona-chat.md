@@ -11,7 +11,7 @@ flowchart LR
     C -->|issues, second draft| D[decline] --> E
 ```
 
-| Node | Role | Gemini calls |
+| Node | Role | Model calls |
 |------|------|--------------|
 | `plan` | Typed `QueryPlan`: intent, searches, sub-questions, dates. Obvious reactions skip it | 0-1 (fast model) |
 | `retrieve` | `services/evidence.py`: messages + chunks + facts, fused, reranked locally | 0 |

@@ -7,6 +7,6 @@ plan -> gather evidence (shared with [persona chat](./persona-chat.md)) -> typed
 
 - `answered`, `partial` or `not_found`. One strong source is enough.
 - Citations are only the messages the answer used. `not_found` returns near misses.
-- 2-3 Gemini calls. Embedding, search and reranking are local.
+- 2-3 model calls. Embedding, search and reranking are local.
 - Free retrieval check: `python -m evals.retrieval <workspace_id>`.
 - Judged eval (paid, asks for `--yes`): `python -m evals.run <workspace_id> <label>`.

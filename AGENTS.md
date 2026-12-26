@@ -58,7 +58,9 @@ Workflow. Domain: [CONTEXT.md](./CONTEXT.md). Detail: `docs/`.
 
 - GPU mutex: only one heavy GPU job (ingest embed batch, Q&A embed) at a time
 
-- `GEMINI_API_KEY` required for Q&A and persona chat
+- An API key for the selected provider (`LLM_PROVIDER`) is required for Q&A and persona chat
+
+- All LLM calls go through `app/services/llm` — never import a provider SDK elsewhere
 
 
 
@@ -72,7 +74,7 @@ Workflow. Domain: [CONTEXT.md](./CONTEXT.md). Detail: `docs/`.
 
 - SSE via `useJobStream` for ingest/train jobs
 
-- No direct Gemini or Chroma calls from browser — FastAPI only
+- No direct LLM or Chroma calls from browser — FastAPI only
 
 - Neo-brutalism dark per `docs/ui-design.md` — no shadcn, no light mode
 
@@ -118,7 +120,7 @@ cd frontend && pnpm install && pnpm dev
 
 
 
-Env (backend): copy `backend/.env.example` → `backend/.env` and set `GEMINI_API_KEY`.  
+Env (backend): copy `backend/.env.example` → `backend/.env` and set the key for your provider.  
 
 Env (frontend): `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000`
 

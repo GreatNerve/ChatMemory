@@ -1,6 +1,6 @@
 # ChatMemory — Architecture
 
-Technical design: local monorepo, Next.js UI, FastAPI + LangGraph backend, Gemini LLM, Chroma + local embeddings.
+Technical design: local monorepo, Next.js UI, FastAPI + LangGraph backend, a hosted LLM of your choice, Chroma + local embeddings.
 
 ## Overview
 
@@ -14,7 +14,7 @@ Technical design: local monorepo, Next.js UI, FastAPI + LangGraph backend, Gemin
                      │                             │                             │
                      ▼                             ▼                             ▼
             ┌────────────────┐           ┌────────────────┐           ┌────────────────┐
-            │  ./data/       │           │  Chroma        │           │  Google Gemini │
+            │  ./data/       │           │  Chroma        │           │  Your chosen AI│
             │  workspaces    │           │  per workspace │           │  (API)         │
             └────────────────┘           └────────────────┘           └────────────────┘
                                                    │
@@ -25,7 +25,7 @@ Technical design: local monorepo, Next.js UI, FastAPI + LangGraph backend, Gemin
                                           └────────────────┘
 ```
 
-**Operator model:** single human on one machine. No accounts. Chat exports stay on disk; only Gemini API calls leave the machine (Q&A, persona build analysis, persona chat, summarization).
+**Operator model:** single human on one machine. No accounts. Chat exports stay on disk; only calls to the chosen AI provider leave the machine (Q&A, persona build analysis, persona chat, summarization).
 
 ## Process layout
 
@@ -52,7 +52,7 @@ ChatMemory/
 │       ├── api/routes/
 │       ├── graphs/            # ingest, qa, persona_train, persona_chat
 │       ├── prompts/           # centralised LLM prompt strings (qa, persona_build, persona_chat, routing, validation)
-│       ├── services/          # parser, chroma, embed, gemini, rag_chain, jobs, analytics
+│       ├── services/          # parser, chroma, embed, llm/, evidence, rag_chain, jobs, analytics
 │       └── core/              # config, gpu_lock, schemas
 ├── frontend/
 └── data/                      # gitignored runtime root
@@ -66,7 +66,7 @@ ChatMemory/
 
 - Neo-brutalism dark UI per [ui-design.md](./ui-design.md)
 - TanStack Query for FastAPI; SSE for ingest/persona jobs and persona chat stream
-- **Does not** call Gemini, Chroma, or read `data/` directly
+- **Does not** call an LLM, Chroma, or read `data/` directly
 
 ### LangGraph (`backend/app/graphs/`)
 
@@ -74,7 +74,7 @@ ChatMemory/
 |-------|---------|------------|
 | `ingest` | Workspace create + file upload | Async job + SSE |
 | `qa` | POST ask | Sync (seconds) |
-| `persona_train` | POST train (Gemini activation) | Async job + SSE |
+| `persona_train` | POST train (persona activation) | Async job + SSE |
 | `persona_chat` | POST chat / chat/stream | Sync (seconds) |
 
 Persona **summarize** remains a direct route on the `persona_chat` service (no graph).
@@ -85,11 +85,10 @@ Centralised LLM prompt strings — no inline prompt text in services or graphs. 
 
 | Module | Domain |
 |--------|--------|
-| `qa.py` | Q&A rewrite, rerank, grounded answer |
+| `qa.py` | Q&A grounded answer |
 | `persona_build.py` | Personality, writing style, chat analysis, listening style extraction |
 | `persona_chat.py` | System prompt assembly, conversation summarization |
-| `routing.py` | History-router Gemini classify |
-| `validation.py` | Hallucination validate + safe-regeneration note |
+| `validation.py` | Fact-check and rewrite notes |
 
 ### Services (`backend/app/services/`)
 
@@ -99,15 +98,17 @@ Centralised LLM prompt strings — no inline prompt text in services or graphs. 
 | `embed` | `multilingual-e5-large` via sentence-transformers (CUDA or CPU) |
 | `chroma` | LangChain Chroma collection per workspace |
 | `bm25` | Keyword index for hybrid retrieval (cached per workspace; cleared on ingest) |
-| `retrieval` | Persona fast retrieve + turn-window expansion |
-| `history_router` | Two-stage persona memory router (heuristics + Gemini classify) |
-| `langchain_llm` | `GeminiInteractionsChat` → `gemini.py` Interactions API |
-| `rag_chain` | LangChain Gemini: rewrite, rerank, grounded answer |
-| `gemini` | Low-level Interactions API; persona chat |
-| `persona_chat` | System prompt, LangGraph context + generation, burst `||`, history window, summarization |
+| `retrieval` | Rank fusion of vector and keyword hits, recency |
+| `evidence` | Query plan + shared evidence step for Q&A and persona chat |
+| `rerank` | Local `bge-reranker-v2-m3` |
+| `guardrails` | Rule checks: evidence exists, names and numbers match, no dodging |
+| `history_router` | Spots obvious small talk so it skips planning |
+| `rag_chain` | Q&A: plan, evidence, checked answer with citations |
+| `llm/` | The only place that calls an AI provider: Gemini, OpenAI, Claude, Grok, Groq (ADR-028) |
+| `persona_chat` | System prompt, SSE stream, history window, summarization |
 | `workspace` | CRUD meta, paths, build-time LLM extraction (personality, style, chat analysis) |
 | `analytics` | Turn-based response times, weekly/monthly growth series, heatmap |
-| `rate_limit` | Gemini RPM/TPM guard for build-time analysis calls |
+| `rate_limit` | RPM/TPM guard for build-time analysis calls |
 | `jobs` | Job registry, SSE progress |
 
 ## Data flow
@@ -124,13 +125,10 @@ upload .txt → preprocess → parse → upsert people → chunk messages
 ### Q&A (strict RAG)
 
 ```
-question → qa_graph → rag_chain
-  → Gemini query rewrite
-  → Chroma semantic (top-20) + BM25 (top-20) → merge
-  → Gemini LLM rerank → top-8
-  → grade (≥2 chunks score ≥ 0.6)
-  → if fail: NOT_FOUND + nearMisses
-  → else Gemini grounded answer + citations
+question → plan searches (fast model)
+  → evidence: Chroma + BM25 → rank fusion → local reranker → top 8
+  → no evidence: not_found + nearMisses
+  → answer (main model) → guardrails → one rewrite at most → citations
 ```
 
 ### Persona activation
@@ -139,43 +137,17 @@ question → qa_graph → rag_chain
 train + consent → persona_train_graph
   → refresh samples (recency-biased monthly spread)
   → style profile (deterministic metrics)
-  → chat analysis (~55%, Gemini, rate-limited, non-fatal on fail)
+  → chat analysis (~55%, LLM, rate-limited, non-fatal on fail)
   → personality notes (~65%, recency-weighted sample)
   → writing style notes (~75%, recency-weighted sample)
   → activate → personaStatus ready_model
 ```
 
-Build-time Gemini calls share a **14 RPM / 100k TPM** sliding-window limiter (`rate_limit.py`).
+Build-time LLM calls share one limiter (`rate_limit.py`, `LLM_MAX_RPM` / `LLM_MAX_TPM`).
 
 ### Persona chat
 
-Two LangGraph pipelines in `persona_chat.py`; orchestrated by `persona_chat` service. Full node detail: [langgraph/persona-chat.md](./langgraph/persona-chat.md).
-
-**Context graph** (`run_persona_context`):
-
-```
-message + history
-  → fast_route (heuristics: casual | memory | ambiguous)
-  → casual → skip_retrieve
-  → memory → retrieve (person-first Chroma + BM25, group fallback if weak)
-  → ambiguous → classify (Gemini JSON) → retrieve OR skip_retrieve
-  → expand_to_turn_windows (3 before + 2 after from export.txt)
-  → memory_blocks → === RELEVANT PAST CHAT === in system prompt
-```
-
-**Generation graph** (`run_persona_generation`):
-
-```
-system + history + user message
-  → generate_reply (Gemini)
-  → validate_factual_claims (Gemini JSON hallucination check)
-  → if flagged: regenerate_safe once (STRICT RECALL prefix)
-  → reply; optional burst via || in SSE stream
-```
-
-Every turn runs the context router (no memory skip on follow-ups). Style comes from activation fields + samples; memory blocks are factual excerpts only. HARD RULES: no invented facts; vague ("yaad nahi") when evidence is missing. Low-score hits dropped at `persona_memory_inject_min_score` (default 0.35). Parser noise filter (`is_noise_message`) applies at index/read — not on raw export.
-
-`previousInteractionId` chains Gemini Interactions API only; it does not skip memory routing.
+One LangGraph graph: plan → retrieve → generate → check, with at most one rewrite, then a plain "don't know" in the person's own words. Detail: [langgraph/persona-chat.md](./langgraph/persona-chat.md).
 
 When UI history exceeds **24 turns**, client calls `/chat/summarize`, keeps last **10** verbatim, passes `conversationSummary` on subsequent chats.
 
@@ -195,14 +167,16 @@ Computed at end of ingest and cached in `analytics.json`. `GET .../analytics?ref
 |----------|--------|-------|
 | Embedding at ingest | CUDA if available | Mutex via `gpu_lock` |
 | Q&A embed query | CUDA if available | Same mutex |
-| LLM (Q&A, persona build, persona chat) | Gemini API | No local GPU |
+| Reranking | CUDA if available | fp16, about 1 GB |
+| LLM (Q&A, persona build, persona chat) | Provider API | No local GPU |
 
 ## Models
 
 | Purpose | Model |
 |---------|-------|
 | Embeddings | `intfloat/multilingual-e5-large` (local, Hinglish-friendly) |
-| Q&A + persona LLM | `gemini-3.5-flash` (configurable via `GEMINI_MODEL`) |
+| Reranker | `BAAI/bge-reranker-v2-m3` (local) |
+| Q&A + persona LLM | A main and a fast model per provider, see `backend/.env.example` |
 | Vector store | Chroma per workspace |
 
 ## Configuration
@@ -210,8 +184,9 @@ Computed at end of ingest and cached in `analytics.json`. `GET .../analytics?ref
 | Variable | Default | Where |
 |----------|---------|-------|
 | `DATA_ROOT` | `../data` | backend `.env` |
-| `GEMINI_API_KEY` | — | backend `.env` (required) |
-| `GEMINI_MODEL` | `gemini-3.5-flash` | backend `.env` |
+| `LLM_PROVIDER` | `gemini` | backend `.env` or Settings page |
+| `<PROVIDER>_API_KEY` | — | backend `.env` (required for the chosen provider) |
+| `<PROVIDER>_MODEL`, `_FAST_MODEL` | see `.env.example` | backend `.env` or Settings page |
 | `EMBED_MODEL` | `intfloat/multilingual-e5-large` | backend `.env` |
 | `VECTOR_STORE` | `chroma` | backend `.env` |
 | `persona_memory_inject_min_score` | `0.35` | backend config |

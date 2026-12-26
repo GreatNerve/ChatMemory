@@ -217,10 +217,10 @@ Build under `frontend/src/components/`:
 ### `/settings`
 
 - Data root path (read-only display for MVP)
-- Embed model + device, vector store, Gemini model status
+- Embed model + device, vector store, AI provider and model picker
 - `Open data folder` button (if OS integration added later)
 - GPU status: available / busy / active job
-- Health indicators from `GET /health` (`embedReady`, `geminiConfigured`)
+- Health indicators from `GET /health` (`embedReady`, `llmConfigured`)
 
 ---
 
