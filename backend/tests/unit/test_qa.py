@@ -1,7 +1,6 @@
-from app.core.config import get_settings
 from app.core.schemas import AskResponse
 from app.graphs import qa as qa_graph
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 import pytest
 from unittest.mock import patch
 
@@ -15,10 +14,6 @@ async def test_run_qa_passes_filters_through():
 
 
 @pytest.mark.asyncio
-async def test_run_qa_requires_gemini(monkeypatch):
-    monkeypatch.setenv("GEMINI_API_KEY", "")
-    monkeypatch.setenv("GOOGLE_API_KEY", "")
-    get_settings.cache_clear()
-    with pytest.raises(gemini_service.GeminiNotConfiguredError):
+async def test_run_qa_requires_a_key():
+    with pytest.raises(llm_service.LLMNotConfiguredError):
         await qa_graph.run_qa("ws-1", "When was Goa trip planned?")
-    get_settings.cache_clear()

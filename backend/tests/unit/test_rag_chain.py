@@ -27,8 +27,8 @@ def ask(monkeypatch):
         def structured(_prompt, schema, **_kwargs):
             return queue.pop(0) if schema is QaAnswer else schema(unsupported_claims=[])
 
-        monkeypatch.setattr(rag_chain.gemini_service, "config_status", lambda: (True, None))
-        monkeypatch.setattr(rag_chain.gemini_service, "generate_structured", structured)
+        monkeypatch.setattr(rag_chain.llm_service, "config_status", lambda: (True, None))
+        monkeypatch.setattr(rag_chain.llm_service, "generate_structured", structured)
         monkeypatch.setattr(
             rag_chain.evidence_service,
             "plan_query",

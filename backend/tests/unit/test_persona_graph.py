@@ -30,7 +30,7 @@ def run(monkeypatch):
             prompts.append(prompt)
             return queue.pop(0)
 
-        monkeypatch.setattr(graph.gemini_service, "generate_structured", structured)
+        monkeypatch.setattr(graph.llm_service, "generate_structured", structured)
         monkeypatch.setattr(
             graph.evidence_service,
             "plan_query",

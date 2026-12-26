@@ -1,6 +1,5 @@
-from fastapi.testclient import TestClient
-
 from app.main import app
+from fastapi.testclient import TestClient
 
 client = TestClient(app)
 
@@ -15,7 +14,7 @@ def test_health():
 
     assert "status" in body
 
-    assert "geminiConfigured" in body
+    assert "llmConfigured" in body
 
     assert "embedReady" in body
 
