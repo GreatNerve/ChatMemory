@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from app.core.paths import workspace_path
 from app.prompts.facts import extract_facts_prompt
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services.parser.whatsapp import Message
 from app.services.rate_limit import estimate_tokens, rate_limiter
 from collections.abc import Callable
@@ -70,9 +70,9 @@ def extract_facts(
         tokens = estimate_tokens(prompt)
         rate_limiter.acquire(tokens)
         try:
-            result = gemini_service.generate_structured(prompt, _ExtractedFacts)
+            result = llm_service.generate_structured(prompt, _ExtractedFacts)
             cards.update({card.id: card for card in _to_cards(result.facts, batch)})
-        except gemini_service.GeminiError as exc:
+        except llm_service.LLMError as exc:
             # Facts only add recall; chunks still cover this part of the chat.
             logger.warning("Fact extraction failed for batch %d/%d: %s", number, len(batches), exc)
         finally:

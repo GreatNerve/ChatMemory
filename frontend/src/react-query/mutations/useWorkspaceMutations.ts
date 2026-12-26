@@ -3,8 +3,10 @@ import { apiDelete, apiPost, apiPut } from "@/lib/api/client";
 import {
   AskResponse,
   ChatMessage,
+  LlmChoice,
   PersonaChatRequest,
   PersonaChatResponse,
+  Settings,
   WorkspaceDetail,
   WorkspaceSummary,
 } from "@/lib/api/types";
@@ -81,6 +83,17 @@ export function useCancelTrainMutation(workspaceId: string, personId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: ["person", workspaceId, personId] });
       qc.invalidateQueries({ queryKey: ["people", workspaceId] });
+    },
+  });
+}
+
+export function useUpdateLlmMutation() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (llm: LlmChoice) => apiPut<Settings>("/settings", { llm }),
+    onSuccess: (settings) => {
+      qc.setQueryData(["settings"], settings);
+      qc.invalidateQueries({ queryKey: ["health"] });
     },
   });
 }

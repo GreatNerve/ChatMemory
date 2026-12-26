@@ -17,9 +17,10 @@ dependencies = [
     "langchain>=0.3.0",
     "langchain-core>=0.3.0",
     "langchain-chroma>=0.2.0",
-    "langchain-google-genai>=2.0.0",
     "sse-starlette>=2.1.0",
     "google-genai>=2.10.0",
+    "openai>=3.76.0",
+    "anthropic>=2.25.0",
 ]
 
 [dependency-groups]

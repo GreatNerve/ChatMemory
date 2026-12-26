@@ -6,7 +6,7 @@ from app.core.config import get_settings
 from app.core.dates import in_date_range
 from app.prompts.evidence import query_plan_prompt
 from app.services import embed as embed_service
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services import rerank as rerank_service
 from app.services import side_index
 from app.services import workspace as workspace_service
@@ -88,10 +88,10 @@ def plan_query(workspace_id: str, message: str, history: list[dict[str, str]]) -
         timeline[-1].timestamp.date().isoformat(),
     )
     try:
-        return gemini_service.generate_structured(prompt, QueryPlan, fast=True)
-    except gemini_service.GeminiNotConfiguredError:
+        return llm_service.generate_structured(prompt, QueryPlan, fast=True)
+    except llm_service.LLMNotConfiguredError:
         raise
-    except gemini_service.GeminiError as exc:
+    except llm_service.LLMError as exc:
         # Searching with the raw message beats answering without looking.
         logger.warning("Query plan failed, searching with the raw message: %s", exc)
         return QueryPlan(intent="fact", standalone_question=message, queries=[message])

@@ -1,10 +1,12 @@
-"""Shared eval types, corpus loading and a paced Gemini client."""
+"""Shared eval types, corpus loading and pacing for model calls."""
 
 from __future__ import annotations
 
-from app.core.config import get_settings
+from app.core.config import ProviderId
 from app.core.paths import workspace_path
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
+from app.services.llm.base import LLMRequest
+from collections.abc import Callable
 import json
 import os
 from pathlib import Path
@@ -12,12 +14,13 @@ from pydantic import BaseModel, Field
 import re
 import threading
 import time
-from typing import Any, Literal
+from typing import Literal
 
 Kind = Literal["fact", "scattered", "date", "summary", "opinion", "small_talk", "unanswerable"]
 FACTUAL: frozenset[str] = frozenset({"fact", "scattered", "date", "summary"})
 
-JUDGE_MODEL = os.environ.get("EVAL_JUDGE_MODEL", "gemini-3-flash-preview")
+# One fixed judge, so runs on different app models can be compared.
+JUDGE = os.environ.get("EVAL_JUDGE", "gemini:gemini-3-flash-preview")
 MAX_RPM = int(os.environ.get("EVAL_RPM", "14"))
 
 
@@ -54,11 +57,11 @@ def load_corpus(workspace_id: str) -> list[dict[str, str]]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-class _PacedInteractions:
+class PacedSend:
     """Stay under the per-minute quota, retry 429/5xx, and count calls and waiting."""
 
-    def __init__(self, inner: Any) -> None:
-        self._inner = inner
+    def __init__(self, send: Callable[[ProviderId, LLMRequest], str]) -> None:
+        self._send = send
         self._starts: dict[str, list[float]] = {}  # free-tier quota is per model
         self._lock = threading.Lock()
         self.calls = 0
@@ -76,13 +79,13 @@ class _PacedInteractions:
             self._starts[model] = starts
             self.calls += 1
 
-    def create(self, **kwargs: Any) -> Any:
+    def __call__(self, provider: ProviderId, request: LLMRequest) -> str:
         for attempt in range(6):
-            self._pace(kwargs["model"])
+            self._pace(request.model)
             started = time.monotonic()
             try:
-                return self._inner.create(**kwargs)
-            except Exception as exc:
+                return self._send(provider, request)
+            except llm_service.LLMError as exc:
                 transient = re.search(
                     r"429|rate limit|quota|50[0234]|overloaded|timed out", str(exc), re.I
                 )
@@ -94,34 +97,22 @@ class _PacedInteractions:
         raise AssertionError("unreachable")
 
 
-class PacedClient:
-    def __init__(self, inner: Any) -> None:
-        self._keep_open = inner  # the SDK closes its HTTP client when collected
-        self.interactions = _PacedInteractions(inner.interactions)
+def install_pacing() -> PacedSend:
+    """Route every app and eval model call through one paced sender."""
+    paced = PacedSend(llm_service._send)  # noqa: SLF001
+    llm_service._send = paced  # noqa: SLF001
+    return paced
 
 
-def install_paced_client() -> _PacedInteractions:
-    """Route every app and eval Gemini call through one paced client."""
-    paced = PacedClient(gemini_service._genai_client())  # noqa: SLF001
-    gemini_service._cached_client = paced  # noqa: SLF001
-    return paced.interactions
-
-
-def ask_json[T: BaseModel](prompt: str, schema: type[T], *, model: str | None = None) -> T:
-    """One typed Gemini call for drafting and judging."""
-    interaction = gemini_service._genai_client().interactions.create(  # noqa: SLF001
-        model=model or JUDGE_MODEL,
-        input=prompt,
-        store=False,
-        generation_config={"temperature": 0.2},
-        response_format={
-            "type": "text",
-            "mime_type": "application/json",
-            "schema": schema.model_json_schema(),
-        },
+def ask_json[T: BaseModel](prompt: str, schema: type[T]) -> T:
+    """One typed call for drafting and judging."""
+    provider, _, model = JUDGE.partition(":")
+    judge = llm_service.ModelChoice.model_validate(
+        {"provider": provider, "model": model, "fast_model": model}
     )
-    return schema.model_validate_json(gemini_service._extract_output_text(interaction))  # noqa: SLF001
+    return llm_service.generate_structured(prompt, schema, choice=judge)
 
 
 def app_model() -> str:
-    return get_settings().gemini_model
+    choice = llm_service.active()
+    return f"{choice.provider}:{choice.model}"

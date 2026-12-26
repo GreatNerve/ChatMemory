@@ -4,8 +4,8 @@ from app.core.memory import release_ram
 from app.services import analytics as analytics_service
 from app.services import embed as embed_service
 from app.services import facts as facts_service
-from app.services import gemini as gemini_service
 from app.services import jobs as job_service
+from app.services import llm as llm_service
 from app.services import side_index
 from app.services import vector_index as vector_service
 from app.services import workspace as workspace_service
@@ -57,8 +57,8 @@ async def _build_side_indexes(job_id: str, workspace_id: str, needs_gpu_lock: bo
     async with _gpu(job_id, needs_gpu_lock):
         await asyncio.to_thread(index_reply_pairs, workspace_id)
 
-    if not (get_settings().fact_extraction_enabled and gemini_service.is_configured()):
-        _log_step(job_id, workspace_id, "facts", "skipped (FACT_EXTRACTION_ENABLED is off or no Gemini key)")
+    if not (get_settings().fact_extraction_enabled and llm_service.is_configured()):
+        _log_step(job_id, workspace_id, "facts", "skipped (FACT_EXTRACTION_ENABLED is off or no API key)")
         return
     timeline = await asyncio.to_thread(workspace_service.load_export_timeline, workspace_id)
 

@@ -6,7 +6,7 @@ from app.core.config import get_settings
 from app.prompts.persona_chat import persona_turn_prompt
 from app.prompts.validation import fact_check_prompt
 from app.services import evidence as evidence_service
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services.evidence import Evidence, QueryPlan
 from app.services.guardrails import Answerability, find_issues, unknown_reply
 from app.services.history_router import is_small_talk
@@ -137,12 +137,12 @@ def _generate(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
         evidence="\n\n".join(e.render() for e in state["evidence"]),
         issues=state["issues"],
     )
-    answer = gemini_service.generate_structured(
+    answer = llm_service.generate_structured(
         prompt, PersonaAnswer, system=state["system"], temperature=0.4 if state["issues"] else 0.8
     )
     answer.messages = [m.strip() for m in answer.messages if m.strip()]
     if not answer.messages:
-        raise gemini_service.GeminiError("Gemini returned an empty reply")
+        raise llm_service.LLMError("The model returned an empty reply")
     _stage(
         config,
         "generate",
@@ -176,7 +176,7 @@ def _check(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
     )
     if not issues and get_settings().model_fact_check_enabled:
         try:
-            issues = gemini_service.generate_structured(
+            issues = llm_service.generate_structured(
                 fact_check_prompt(
                     answer.text,
                     "\n\n".join(e.render() for e in state["evidence"]),
@@ -187,7 +187,7 @@ def _check(state: PersonaState, config: RunnableConfig) -> dict[str, Any]:
                 temperature=0.0,
                 fast=True,
             ).unsupported_claims
-        except gemini_service.GeminiError as exc:
+        except llm_service.LLMError as exc:
             # The deterministic checks already passed; do not lose the reply over this.
             logger.warning("Fact check unavailable: %s", exc)
     _stage(config, "check", {"issues": issues, "ms": _ms(started)})

@@ -1,6 +1,6 @@
 from app.core.memory import release_all_memory
-from app.services import gemini as gemini_service
 from app.services import jobs as job_service
+from app.services import llm as llm_service
 from app.services import vector_index as vector_service
 from app.services import workspace as workspace_service
 import asyncio
@@ -18,10 +18,8 @@ async def run_persona_train_job(
     job_service.update_job(job_id, status="running", step="validating", percent=5)
 
     try:
-        if not gemini_service.is_configured():
-            raise gemini_service.GeminiNotConfiguredError(
-                gemini_service.config_status()[1] or "GEMINI_API_KEY is not set in backend/.env"
-            )
+        if not llm_service.is_configured():
+            raise llm_service.LLMNotConfiguredError(llm_service.config_status()[1])
 
         workspace_service.get_person(workspace_id, person_id)
         messages = vector_service.messages_for_person(workspace_id, person_id)
@@ -148,15 +146,15 @@ async def run_persona_train_job(
         except Exception as exc:
             logger.warning("Voice sample selection failed (non-fatal): %s", exc)
 
-        progress(88, "activating", "Activating Gemini persona")
-        model_name = gemini_service.GEMINI_MODEL_TAG
+        progress(88, "activating", "Activating persona")
+        provider = llm_service.active().provider  # any provider can chat with it later
 
         workspace_service.update_person_record(
             workspace_id,
             person_id,
             {
                 "personaStatus": "ready_model",
-                "ollamaModelName": model_name,
+                "ollamaModelName": provider,
                 "lastTrainJobId": job_id,
                 "lastTrainAt": datetime.now(timezone.utc).isoformat(),
             },
@@ -167,7 +165,7 @@ async def run_persona_train_job(
             step="done",
             percent=100,
             message="Persona ready",
-            result={"ollamaModelName": model_name, "provider": "gemini"},
+            result={"ollamaModelName": provider, "provider": provider},
         )
     except Exception as exc:
         workspace_service.update_person_record(workspace_id, person_id, {"personaStatus": "error"})

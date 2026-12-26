@@ -1,7 +1,7 @@
 from app.core.gpu_lock import GpuBusyError
 from app.core.schemas import AskRequest, AskResponse
 from app.services import embed as embed_service
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services import workspace as workspace_service
 from fastapi import APIRouter, HTTPException
 
@@ -36,7 +36,7 @@ async def ask(workspace_id: str, body: AskRequest) -> AskResponse:
             date_from=body.date_from,
             date_to=body.date_to,
         )
-    except gemini_service.GeminiNotConfiguredError as exc:
+    except llm_service.LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except GpuBusyError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc

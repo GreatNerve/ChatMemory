@@ -8,8 +8,8 @@ from app.core.schemas import (
     TrainRequest,
 )
 from app.services import embed as embed_service
-from app.services import gemini as gemini_service
 from app.services import jobs as job_service
+from app.services import llm as llm_service
 from app.services import persona_chat as persona_chat_service
 from app.services import workspace as workspace_service
 import asyncio
@@ -42,11 +42,11 @@ async def train_persona(
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail="Person not found") from exc
 
-    gemini_ok, gemini_err = gemini_service.config_status()
-    if not gemini_ok:
+    llm_ok, llm_err = llm_service.config_status()
+    if not llm_ok:
         raise HTTPException(
             status_code=503,
-            detail=gemini_err or "Gemini API is not configured",
+            detail=llm_err,
         )
 
     settings = get_settings()
@@ -132,9 +132,9 @@ def persona_chat(
     if person.persona_status != "ready_model" or not person.ollama_model_name:
         raise HTTPException(status_code=400, detail="Persona not active")
 
-    gemini_ok, gemini_err = gemini_service.config_status()
-    if not gemini_ok:
-        raise HTTPException(status_code=503, detail=gemini_err)
+    llm_ok, llm_err = llm_service.config_status()
+    if not llm_ok:
+        raise HTTPException(status_code=503, detail=llm_err)
 
     history = _chat_history(body)
     try:
@@ -145,16 +145,16 @@ def persona_chat(
             body.message.strip(),
             conversation_summary=body.conversation_summary,
         )
-    except gemini_service.GeminiNotConfiguredError as exc:
+    except llm_service.LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except gemini_service.GeminiError as exc:
+    except llm_service.LLMError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     return PersonaChatResponse(
         reply=" ".join(messages),
-        model=get_settings().gemini_model,
+        model=llm_service.active().model,
         debug_meta=debug_meta,
     )
 
@@ -177,9 +177,9 @@ def persona_chat_stream(
     if person.persona_status != "ready_model" or not person.ollama_model_name:
         raise HTTPException(status_code=400, detail="Persona not active")
 
-    gemini_ok, gemini_err = gemini_service.config_status()
-    if not gemini_ok:
-        raise HTTPException(status_code=503, detail=gemini_err)
+    llm_ok, llm_err = llm_service.config_status()
+    if not llm_ok:
+        raise HTTPException(status_code=503, detail=llm_err)
 
     history = _chat_history(body)
 
@@ -211,9 +211,9 @@ def persona_chat_summarize(
     if person.persona_status != "ready_model":
         raise HTTPException(status_code=400, detail="Persona not active")
 
-    gemini_ok, gemini_err = gemini_service.config_status()
-    if not gemini_ok:
-        raise HTTPException(status_code=503, detail=gemini_err)
+    llm_ok, llm_err = llm_service.config_status()
+    if not llm_ok:
+        raise HTTPException(status_code=503, detail=llm_err)
 
     history = [{"role": t.role, "content": t.content} for t in body.history]
     if not history:
@@ -221,9 +221,9 @@ def persona_chat_summarize(
 
     try:
         summary, count = persona_chat_service.summarize_conversation(person, history)
-    except gemini_service.GeminiNotConfiguredError as exc:
+    except llm_service.LLMNotConfiguredError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
-    except gemini_service.GeminiError as exc:
+    except llm_service.LLMError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

@@ -21,8 +21,8 @@ from app.prompts.persona_build import (
     persona_extract_writing_style,
     persona_label_voice_samples,
 )
-from app.services import gemini as gemini_service
 from app.services import jobs as job_service
+from app.services import llm as llm_service
 from app.services.parser.preprocess import preprocess_whatsapp_export
 from app.services.parser.whatsapp import (
     Message,
@@ -591,12 +591,12 @@ def get_person(workspace_id: str, person_id: str) -> PersonDetail:
     settings = get_settings()
     count = pdata.get("messageCount", 0)
     train_eligible = count >= settings.lora_thin_min_messages
-    gemini_ok, gemini_err = gemini_service.config_status()
-    if not gemini_ok:
+    llm_ok, llm_err = llm_service.config_status()
+    if not llm_ok:
         train_eligible = False
     warning = None
-    if not gemini_ok and gemini_err:
-        warning = gemini_err
+    if not llm_ok and llm_err:
+        warning = llm_err
     elif settings.lora_thin_min_messages <= count < settings.lora_min_messages:
         warning = f"Only {count} messages; recommend {settings.lora_min_messages}+ for a stronger persona."
 
@@ -712,10 +712,10 @@ def update_person_record(workspace_id: str, person_id: str, updates: dict[str, A
 # v2 persona training helpers
 # ---------------------------------------------------------------------------
 
-def _parse_gemini_json(text: str) -> dict:
-    """Strip markdown code fences (if any) and parse JSON from a Gemini response.
+def _parse_llm_json(text: str) -> dict:
+    """Strip markdown code fences (if any) and parse JSON from a LLM response.
 
-    Gemini sometimes wraps JSON in triple-backtick code blocks despite prompt
+    LLM sometimes wraps JSON in triple-backtick code blocks despite prompt
     instructions. This helper strips the fences before parsing so callers get
     a clean dict regardless of response format.
     """
@@ -819,14 +819,14 @@ def _label_voice_samples(
     exchanges: list[list[dict]],
     person_name: str,
 ) -> list[str]:
-    """Call Gemini once to assign a 2–4 word context label to each selected exchange.
+    """Call LLM once to assign a 2–4 word context label to each selected exchange.
 
     One round-trip labels all exchanges together, producing natural descriptions of
     what the target person is doing (e.g. 'driving task urgency', 'offering emotional
     support') in any language or style — no hardcoded keyword lists required.
 
     Returns a list of label strings in the same order as ``exchanges``.
-    Falls back to a generic label on any Gemini or parse error so selection is
+    Falls back to a generic label on any LLM or parse error so selection is
     never blocked by a failed labeling call.
     """
     short_name = person_name.split(",")[0].strip()
@@ -845,8 +845,8 @@ def _label_voice_samples(
     prompt = persona_label_voice_samples(person_name, exchanges_text)
     _rate_limiter.acquire(estimate_tokens(prompt))
     try:
-        raw = gemini_service.chat(
-            [{"role": "user", "content": prompt}],
+        raw = llm_service.chat(
+            prompt,
             temperature=0.3,
         ).strip()
         _rate_limiter.record(estimate_tokens(prompt))
@@ -858,7 +858,7 @@ def _label_voice_samples(
     if not raw:
         return fallback
 
-    # Strip markdown fences that Gemini sometimes adds despite prompt instructions.
+    # Strip markdown fences that LLM sometimes adds despite prompt instructions.
     raw = raw.strip()
     if raw.startswith("```"):
         raw = re.sub(r"^```(?:json)?\n?", "", raw)
@@ -895,7 +895,7 @@ async def _select_voice_samples(
     min_samples: int = 5,
     max_samples: int = 8,
 ) -> list[dict]:
-    """Algorithmically select voice sample exchanges, then label them via Gemini.
+    """Algorithmically select voice sample exchanges, then label them via LLM.
 
     Algorithm:
     1. Slide a window over the timeline collecting 4-turn exchange candidates
@@ -909,7 +909,7 @@ async def _select_voice_samples(
     6. Cross-bucket deduplication — discard any exchange that shares >60% of its
        message texts with an already-selected higher-scored exchange.
     7. Pad to min_samples from unused candidates (also deduplicated) if needed.
-    8. One Gemini call labels ALL selected exchanges at once via _label_voice_samples,
+    8. One LLM call labels ALL selected exchanges at once via _label_voice_samples,
        producing natural context descriptions (no keyword lists).
     9. Return up to max_samples ordered by target-person score descending.
     """
@@ -1025,7 +1025,7 @@ async def _select_voice_samples(
 
     result = result[:max_samples]
 
-    # Label all selected exchanges with one Gemini call — no keyword lists needed.
+    # Label all selected exchanges with one LLM call — no keyword lists needed.
     if result:
         all_exchanges = [item["exchange"] for item in result]
         labels = await asyncio.to_thread(_label_voice_samples, all_exchanges, person_name)
@@ -1040,11 +1040,11 @@ _V2_SAMPLE_LIMIT = 60
 
 
 def refresh_person_relationship_emotional(workspace_id: str, person_id: str) -> None:
-    """Gemini Call 1 — extract relationshipDynamic + emotionalProfile together.
+    """LLM Call 1 — extract relationshipDynamic + emotionalProfile together.
 
     Uses recency-weighted paired exchanges so the LLM sees the relational context.
     Stores results as ``relationshipDynamic`` and ``emotionalProfile`` in the person
-    JSON record. Skips gracefully if Gemini is not configured or no usable messages.
+    JSON record. Skips gracefully if LLM is not configured or no usable messages.
     """
     person = get_person(workspace_id, person_id)
     timeline = load_export_timeline(workspace_id)
@@ -1064,8 +1064,8 @@ def refresh_person_relationship_emotional(workspace_id: str, person_id: str) -> 
     prompt = persona_extract_relationship_emotional(person.display_name, messages_text)
     _rate_limiter.acquire(estimate_tokens(prompt))
     try:
-        raw = gemini_service.chat(
-            [{"role": "user", "content": prompt}],
+        raw = llm_service.chat(
+            prompt,
             temperature=0.3,
         ).strip()
         _rate_limiter.record(estimate_tokens(prompt))
@@ -1077,7 +1077,7 @@ def refresh_person_relationship_emotional(workspace_id: str, person_id: str) -> 
     if not raw:
         return
     try:
-        data = _parse_gemini_json(raw)
+        data = _parse_llm_json(raw)
     except (json.JSONDecodeError, ValueError) as exc:
         logger.warning("Failed to parse relationship/emotional JSON: %s — raw: %.200s", exc, raw)
         return
@@ -1092,11 +1092,11 @@ def refresh_person_relationship_emotional(workspace_id: str, person_id: str) -> 
 
 
 def refresh_person_typing_fingerprint(workspace_id: str, person_id: str) -> None:
-    """Gemini Call 2 — extract typingFingerprint as a structured JSON object.
+    """LLM Call 2 — extract typingFingerprint as a structured JSON object.
 
     Uses only the target person's own messages (no paired context needed for
     surface-pattern extraction). Stores result as ``typingFingerprint`` in the
-    person JSON record. Skips gracefully if Gemini is not configured.
+    person JSON record. Skips gracefully if LLM is not configured.
     """
     person = get_person(workspace_id, person_id)
     timeline = load_export_timeline(workspace_id)
@@ -1116,8 +1116,8 @@ def refresh_person_typing_fingerprint(workspace_id: str, person_id: str) -> None
     prompt = persona_extract_typing_fingerprint(person.display_name, solo_text)
     _rate_limiter.acquire(estimate_tokens(prompt))
     try:
-        raw = gemini_service.chat(
-            [{"role": "user", "content": prompt}],
+        raw = llm_service.chat(
+            prompt,
             temperature=0.2,
         ).strip()
         _rate_limiter.record(estimate_tokens(prompt))
@@ -1129,7 +1129,7 @@ def refresh_person_typing_fingerprint(workspace_id: str, person_id: str) -> None
     if not raw:
         return
     try:
-        data = _parse_gemini_json(raw)
+        data = _parse_llm_json(raw)
     except (json.JSONDecodeError, ValueError) as exc:
         logger.warning("Failed to parse typing fingerprint JSON: %s — raw: %.200s", exc, raw)
         return
@@ -1146,12 +1146,12 @@ def refresh_person_typing_fingerprint(workspace_id: str, person_id: str) -> None
 
 
 def refresh_person_response_patterns(workspace_id: str, person_id: str) -> None:
-    """Gemini Call 3 — extract responsePatterns + topicMap together.
+    """LLM Call 3 — extract responsePatterns + topicMap together.
 
     Uses recency-weighted paired exchanges. Stores results as ``responsePatterns``
     and ``topicMap`` in the person JSON record. topicMap is stored for human
     analysis only and is NOT injected into the persona prompt.
-    Skips gracefully if Gemini is not configured or no usable messages.
+    Skips gracefully if LLM is not configured or no usable messages.
     """
     person = get_person(workspace_id, person_id)
     timeline = load_export_timeline(workspace_id)
@@ -1171,8 +1171,8 @@ def refresh_person_response_patterns(workspace_id: str, person_id: str) -> None:
     prompt = persona_extract_response_patterns_topic_map(person.display_name, messages_text)
     _rate_limiter.acquire(estimate_tokens(prompt))
     try:
-        raw = gemini_service.chat(
-            [{"role": "user", "content": prompt}],
+        raw = llm_service.chat(
+            prompt,
             temperature=0.3,
         ).strip()
         _rate_limiter.record(estimate_tokens(prompt))
@@ -1184,7 +1184,7 @@ def refresh_person_response_patterns(workspace_id: str, person_id: str) -> None:
     if not raw:
         return
     try:
-        data = _parse_gemini_json(raw)
+        data = _parse_llm_json(raw)
     except (json.JSONDecodeError, ValueError) as exc:
         logger.warning("Failed to parse response patterns JSON: %s — raw: %.200s", exc, raw)
         return
@@ -1199,10 +1199,10 @@ def refresh_person_response_patterns(workspace_id: str, person_id: str) -> None:
 
 
 async def refresh_person_voice_samples(workspace_id: str, person_id: str) -> None:
-    """Call 4 — algorithmically select voice samples, then label them via Gemini.
+    """Call 4 — algorithmically select voice samples, then label them via LLM.
 
     Uses _select_voice_samples to cluster paired exchanges by topic bucket and
-    pick the richest example from each, then makes one Gemini call to assign
+    pick the richest example from each, then makes one LLM call to assign
     natural context labels (e.g. 'driving task urgency') to each selected exchange.
     Stores result as ``voiceSamples`` in the person JSON record.
     """
@@ -1223,10 +1223,10 @@ _PERSONALITY_SAMPLE_LIMIT = 60
 
 
 def refresh_person_personality(workspace_id: str, person_id: str) -> None:
-    """Use Gemini to extract a concise personality keynote from the person's real messages.
+    """Use LLM to extract a concise personality keynote from the person's real messages.
 
     The result is stored in the person's JSON record as ``personalityNotes`` (string).
-    Skips gracefully if Gemini is not configured or if there are no usable messages.
+    Skips gracefully if LLM is not configured or if there are no usable messages.
     """
     person = get_person(workspace_id, person_id)
     timeline = load_export_timeline(workspace_id)
@@ -1255,8 +1255,8 @@ def refresh_person_personality(workspace_id: str, person_id: str) -> None:
     # Low temperature for factual, grounded extraction.
     # Rate-limit before the call; record after to stay under 14 RPM / 100k TPM.
     _rate_limiter.acquire(estimate_tokens(prompt))
-    notes = gemini_service.chat(
-        [{"role": "user", "content": prompt}],
+    notes = llm_service.chat(
+        prompt,
         temperature=0.4,
     ).strip()
     _rate_limiter.record(estimate_tokens(prompt))
@@ -1270,7 +1270,7 @@ _WRITING_STYLE_SAMPLE_LIMIT = 60
 
 
 def refresh_person_writing_style(workspace_id: str, person_id: str) -> None:
-    """Use Gemini to extract a concise description of HOW the person types.
+    """Use LLM to extract a concise description of HOW the person types.
 
     Captures surface-level typing patterns (casing, punctuation, abbreviations,
     emoji usage, sentence structure) rather than personality.  The result is
@@ -1278,7 +1278,7 @@ def refresh_person_writing_style(workspace_id: str, person_id: str) -> None:
     verbatim into the system prompt so the model can mirror the exact style.
 
     Uses recency-weighted sampling so recent habits dominate.
-    Skips gracefully if Gemini is not configured or there are no usable messages.
+    Skips gracefully if LLM is not configured or there are no usable messages.
     """
     person = get_person(workspace_id, person_id)
     timeline = load_export_timeline(workspace_id)
@@ -1306,8 +1306,8 @@ def refresh_person_writing_style(workspace_id: str, person_id: str) -> None:
     # Very low temperature — we want factual, grounded style extraction.
     # Rate-limit before the call; record after to stay under 14 RPM / 100k TPM.
     _rate_limiter.acquire(estimate_tokens(prompt))
-    notes = gemini_service.chat(
-        [{"role": "user", "content": prompt}],
+    notes = llm_service.chat(
+        prompt,
         temperature=0.3,
     ).strip()
     _rate_limiter.record(estimate_tokens(prompt))
@@ -1316,7 +1316,7 @@ def refresh_person_writing_style(workspace_id: str, person_id: str) -> None:
         update_person_record(workspace_id, person_id, {"writingStyleNotes": notes})
 
 
-# Chunk size for deep analysis: up to this many messages per Gemini call.
+# Chunk size for deep analysis: up to this many messages per LLM call.
 _CHAT_ANALYSIS_CHUNK_SIZE = 200
 # Soft token ceiling per chunk; keeps prompts well under the rate limit.
 _CHAT_ANALYSIS_CHUNK_TOKEN_LIMIT = 30_000
@@ -1326,12 +1326,12 @@ def refresh_person_chat_analysis(workspace_id: str, person_id: str) -> None:
     """Deep multi-call analysis of ALL of the person's messaging patterns.
 
     Splits the full message corpus into ~200-message chunks (each under ~30k
-    estimated tokens), runs a structured Gemini observation call per chunk
+    estimated tokens), runs a structured LLM observation call per chunk
     (respecting the shared rate limiter), then consolidates all observations
     into a coherent ``chatAnalysis`` paragraph (5–10 sentences).
 
     Stores the result as ``chatAnalysis`` in the person's JSON record.
-    Skips gracefully when Gemini is not configured or there are no messages.
+    Skips gracefully when LLM is not configured or there are no messages.
     """
     person = get_person(workspace_id, person_id)
     timeline = load_export_timeline(workspace_id)
@@ -1391,8 +1391,8 @@ def refresh_person_chat_analysis(workspace_id: str, person_id: str) -> None:
 
         _rate_limiter.acquire(estimate_tokens(prompt))
         try:
-            obs = gemini_service.chat(
-                [{"role": "user", "content": prompt}],
+            obs = llm_service.chat(
+                prompt,
                 temperature=0.3,
             ).strip()
             _rate_limiter.record(estimate_tokens(prompt))
@@ -1414,8 +1414,8 @@ def refresh_person_chat_analysis(workspace_id: str, person_id: str) -> None:
 
     _rate_limiter.acquire(estimate_tokens(consolidation_prompt))
     try:
-        analysis = gemini_service.chat(
-            [{"role": "user", "content": consolidation_prompt}],
+        analysis = llm_service.chat(
+            consolidation_prompt,
             temperature=0.3,
         ).strip()
         _rate_limiter.record(estimate_tokens(consolidation_prompt))
@@ -1433,7 +1433,7 @@ _LISTENING_STYLE_SAMPLE_LIMIT = 60
 
 
 def refresh_person_listening_style(workspace_id: str, person_id: str) -> None:
-    """Use Gemini to extract how this person listens and responds when others share problems or news.
+    """Use LLM to extract how this person listens and responds when others share problems or news.
 
     Unlike personality or writing style, this captures the *reactive* behavioural pattern —
     what they do when someone vents, shares news, or asks for support. The result is stored
@@ -1441,7 +1441,7 @@ def refresh_person_listening_style(workspace_id: str, person_id: str) -> None:
     so the persona mirrors their actual listening habits in conversation.
 
     Uses recency-weighted sampling (same strategy as writing style).
-    Skips gracefully if Gemini is not configured or there are no usable messages.
+    Skips gracefully if LLM is not configured or there are no usable messages.
     """
     person = get_person(workspace_id, person_id)
     timeline = load_export_timeline(workspace_id)
@@ -1469,8 +1469,8 @@ def refresh_person_listening_style(workspace_id: str, person_id: str) -> None:
     # Low temperature for factual, grounded extraction.
     # Rate-limit before the call; record after to stay under 14 RPM / 100k TPM.
     _rate_limiter.acquire(estimate_tokens(prompt))
-    notes = gemini_service.chat(
-        [{"role": "user", "content": prompt}],
+    notes = llm_service.chat(
+        prompt,
         temperature=0.3,
     ).strip()
     _rate_limiter.record(estimate_tokens(prompt))

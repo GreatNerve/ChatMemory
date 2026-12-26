@@ -3,7 +3,7 @@ from app.core.config import get_settings
 from app.core.logging_config import setup_logging
 from app.core.paths import ensure_data_dirs
 from app.services import embed as embed_service
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services import rerank as rerank_service
 import asyncio
 from contextlib import asynccontextmanager
@@ -42,11 +42,12 @@ async def lifespan(_app: FastAPI):
     # is still loading receive a 503 from the route-level embed_ready() guard.
     asyncio.create_task(asyncio.to_thread(_warmup_models))
 
-    gemini_ok, gemini_err = gemini_service.config_status()
-    if gemini_ok:
-        gemini_service.warmup_gemini_client()
-    elif gemini_err:
-        logger.warning("%s", gemini_err)
+    llm_ok, llm_err = llm_service.config_status()
+    if llm_ok:
+        choice = llm_service.active()
+        logger.info("LLM: %s, %s / %s", choice.provider, choice.model, choice.fast_model)
+    elif llm_err:
+        logger.warning("%s", llm_err)
 
     logger.info("ChatMemory API ready (embed model warming in background)")
     yield

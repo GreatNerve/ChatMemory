@@ -98,7 +98,7 @@ export function PersonDetailPage({
     }
 
     const older = nextHistory.slice(0, -KEEP_RECENT);
-    // When re-summarizing, include prior summary so Gemini can merge context.
+    // When re-summarizing, include prior summary so the model can merge context.
     const historyForSummarize: ChatMessage[] = conversationSummary
       ? [
           { role: "user", content: "Context from earlier in this conversation (already summarized):" },

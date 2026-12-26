@@ -1,11 +1,18 @@
 from app.core.config import get_settings
 from app.core.gpu_lock import gpu_holder
 from app.core.paths import ensure_data_dirs
-from app.core.schemas import HealthResponse, SettingsResponse, SettingsUpdate, SystemStatusResponse
+from app.core.schemas import (
+    HealthResponse,
+    LlmChoice,
+    LlmProvider,
+    SettingsResponse,
+    SettingsUpdate,
+    SystemStatusResponse,
+)
 from app.services import embed as embed_service
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services.vector_index import active_vector_store_mode
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 router = APIRouter(tags=["system"])
 
@@ -48,16 +55,16 @@ def health() -> HealthResponse:
 
     ml_ok, ml_err = embed_service.ml_stack_available()
 
-    gemini_ok, _ = gemini_service.config_status()
+    llm_ok, _ = llm_service.config_status()
 
-    status = "ok" if writable and ml_ok and gemini_ok else "degraded"
+    status = "ok" if writable and ml_ok and llm_ok else "degraded"
 
     return HealthResponse(
         status=status,
         data_root_writable=writable,
         ml_stack_available=ml_ok,
         ml_stack_error=ml_err,
-        gemini_configured=gemini_ok,
+        llm_configured=llm_ok,
         embed_ready=embed_service.embed_ready(),
     )
 
@@ -71,7 +78,7 @@ def get_settings_route() -> SettingsResponse:
 
     cuda_ok, _ = embed_service.cuda_available()
 
-    gemini_ok, _ = gemini_service.config_status()
+    llm_ok, _ = llm_service.config_status()
 
     return SettingsResponse(
         data_root=str(settings.data_root),
@@ -82,8 +89,17 @@ def get_settings_route() -> SettingsResponse:
         gpu_available=cuda_ok,
         gpu_busy=holder is not None,
         active_job_id=holder,
-        gemini_configured=gemini_ok,
-        gemini_model=settings.gemini_model,
+        llm=LlmChoice(**llm_service.active().model_dump()),
+        llm_configured=llm_ok,
+        llm_providers=[
+            LlmProvider(
+                **llm_service.choice_for(name).model_dump(),
+                label=info.label,
+                key_env=info.key_env,
+                configured=llm_service.has_key(name),
+            )
+            for name, info in llm_service.PROVIDERS.items()
+        ],
         thinking_show_input=settings.thinking_show_input,
     )
 
@@ -91,7 +107,7 @@ def get_settings_route() -> SettingsResponse:
 @router.put("/settings", response_model=SettingsResponse)
 def update_settings_route(body: SettingsUpdate) -> SettingsResponse:
 
-    # MVP: settings from env only; persist to config.json for display
+    # dataRoot is saved for display only (env decides); the model choice takes effect at once
 
     import json
 
@@ -110,6 +126,12 @@ def update_settings_route(body: SettingsUpdate) -> SettingsResponse:
         data["dataRoot"] = body.data_root
 
     config_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+    if body.llm is not None:
+        try:
+            llm_service.save_choice(llm_service.ModelChoice(**body.llm.model_dump()))
+        except llm_service.LLMNotConfiguredError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     get_settings.cache_clear()
 

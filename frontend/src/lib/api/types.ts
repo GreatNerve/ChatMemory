@@ -168,6 +168,23 @@ export interface JobSnapshot {
   etaSeconds?: number | null;
 }
 
+export type LlmProviderId = "gemini" | "openai" | "claude" | "xai" | "groq";
+
+export interface LlmChoice {
+  provider: LlmProviderId;
+  /** Writes replies and answers. */
+  model: string;
+  /** Plans searches and checks facts. */
+  fastModel: string;
+}
+
+export interface LlmProvider extends LlmChoice {
+  label: string;
+  /** Name of the variable to set in backend/.env. */
+  keyEnv: string;
+  configured: boolean;
+}
+
 export interface Settings {
   dataRoot: string;
   embedModel: string;
@@ -177,8 +194,9 @@ export interface Settings {
   gpuAvailable: boolean;
   gpuBusy: boolean;
   activeJobId: string | null;
-  geminiConfigured?: boolean;
-  geminiModel?: string;
+  llm: LlmChoice;
+  llmConfigured: boolean;
+  llmProviders: LlmProvider[];
   /** When false (server default) the ThinkingPanel hides INPUT by default (outputOnly=true). */
   thinkingShowInput?: boolean;
 }
@@ -188,7 +206,7 @@ export interface Health {
   dataRootWritable: boolean;
   mlStackAvailable?: boolean;
   mlStackError?: string | null;
-  geminiConfigured?: boolean;
+  llmConfigured?: boolean;
   embedReady?: boolean;
 }
 

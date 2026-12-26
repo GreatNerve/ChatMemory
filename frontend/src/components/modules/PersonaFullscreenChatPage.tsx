@@ -563,7 +563,7 @@ export function PersonaFullscreenChatPage({
               Start chatting with {displayName}
             </p>
             <p className="max-w-xs text-xs font-body text-[var(--cm-text-muted)]">
-              Replies via Gemini using their real messages as style context
+              Replies use their real messages as style context
             </p>
           </div>
         ) : (

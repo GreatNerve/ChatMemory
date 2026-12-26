@@ -1,3 +1,4 @@
+from app.core.config import ProviderId
 from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field, computed_field
 from pydantic.alias_generators import to_camel
@@ -198,7 +199,7 @@ class PersonDetail(PersonSummary):
     topic_map: str | None = None
     # Behavioral stimulus→response patterns as 3-5 bulleted lines.
     response_patterns: str | None = None
-    # Curated paired exchange samples showing authentic voice range (algorithmic, no Gemini).
+    # Curated paired exchange samples showing authentic voice range (algorithmic, no LLM).
     voice_samples: list[dict] | None = None
     # How this person handles stress, offers support, and reacts to conflict (max 3 sentences).
     emotional_profile: str | None = None
@@ -290,6 +291,18 @@ class JobSnapshot(ApiModel):
     eta_seconds: int | None = None
 
 
+class LlmChoice(ApiModel):
+    provider: ProviderId
+    model: str = Field(min_length=1, max_length=100)
+    fast_model: str = Field(min_length=1, max_length=100)
+
+
+class LlmProvider(LlmChoice):
+    label: str
+    key_env: str  # the name of the .env variable, never its value
+    configured: bool
+
+
 class SettingsResponse(ApiModel):
     data_root: str
     embed_model: str
@@ -299,14 +312,16 @@ class SettingsResponse(ApiModel):
     gpu_available: bool = True
     gpu_busy: bool = False
     active_job_id: str | None = None
-    gemini_configured: bool = False
-    gemini_model: str = "gemini-3.5-flash"
+    llm: LlmChoice
+    llm_configured: bool = False
+    llm_providers: list[LlmProvider]
     # When False the frontend defaults to output-only in the ThinkingPanel.
     thinking_show_input: bool = False
 
 
 class SettingsUpdate(ApiModel):
     data_root: str | None = None
+    llm: LlmChoice | None = None
 
 
 class HealthResponse(ApiModel):
@@ -314,7 +329,7 @@ class HealthResponse(ApiModel):
     data_root_writable: bool
     ml_stack_available: bool = True
     ml_stack_error: str | None = None
-    gemini_configured: bool = False
+    llm_configured: bool = False
     embed_ready: bool = False
 
 

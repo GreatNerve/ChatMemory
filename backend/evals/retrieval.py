@@ -1,4 +1,4 @@
-"""Free retrieval check: does the evidence step surface the gold messages? No Gemini calls.
+"""Free retrieval check: does the evidence step surface the gold messages? No model calls.
 
 Usage: python -m evals.retrieval <workspace_id>
 """

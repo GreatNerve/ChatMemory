@@ -15,7 +15,7 @@ from evals.common import (
     Kind,
     ask_json,
     eval_dir,
-    install_paced_client,
+    install_pacing,
     load_corpus,
 )
 from pydantic import BaseModel
@@ -77,7 +77,7 @@ def _timeline(workspace_id: str) -> list[Message]:
 
 
 def main(workspace_id: str, person_id: str) -> None:
-    install_paced_client()
+    install_pacing()
     name = get_person(workspace_id, person_id).display_name
     messages = _timeline(workspace_id)
     rules = RULES.format(name=name)

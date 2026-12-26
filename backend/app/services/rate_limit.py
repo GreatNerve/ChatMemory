@@ -1,17 +1,18 @@
-"""Gemini API rate limiter for build-time persona analysis calls.
+"""Rate limiter for build-time LLM calls.
 
-Limits: 14 RPM (requests per minute), 100k TPM (tokens per minute).
+Limits come from LLM_MAX_RPM and LLM_MAX_TPM (requests and tokens per minute).
 Uses a simple sliding-window reset: when a limit is exceeded, sleeps until
 the current 60-second window expires, then resets counters.
 
 Usage (sync, workspace.py context):
     rate_limiter.acquire(estimated_tokens)
-    result = gemini_service.chat(...)
+    result = llm_service.chat(...)
     rate_limiter.record(estimated_tokens)
 """
 
 from __future__ import annotations
 
+from app.core.config import get_settings
 import logging
 import time
 
@@ -23,16 +24,14 @@ def estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
-class GeminiRateLimiter:
+class RateLimiter:
     """Tracks RPM and TPM usage; sleeps when limits would be exceeded.
 
     Thread safety: persona builds run single-file behind the GPU mutex,
     so no locking is needed for the standard use-case.
     """
 
-    def __init__(self, max_rpm: int = 14, max_tpm: int = 100_000) -> None:
-        self._max_rpm = max_rpm
-        self._max_tpm = max_tpm
+    def __init__(self) -> None:
         # Monotonic timestamp of the current window's start
         self._window_start: float = time.monotonic()
         self._req_count: int = 0
@@ -57,20 +56,21 @@ class GeminiRateLimiter:
                                Use estimate_tokens() for a quick approximation.
         """
         self._maybe_reset_window()
+        settings = get_settings()
 
-        will_exceed_rpm = self._req_count + 1 > self._max_rpm
-        will_exceed_tpm = self._token_count + estimated_tokens > self._max_tpm
+        will_exceed_rpm = self._req_count + 1 > settings.llm_max_rpm
+        will_exceed_tpm = self._token_count + estimated_tokens > settings.llm_max_tpm
 
         if will_exceed_rpm or will_exceed_tpm:
             elapsed = time.monotonic() - self._window_start
             sleep_secs = max(0.0, 60.25 - elapsed)  # 0.25 s grace buffer
             logger.info(
-                "GeminiRateLimiter sleeping %.1fs (rpm=%d/%d, tpm=%d/%d, new_req_tokens=%d)",
+                "RateLimiter sleeping %.1fs (rpm=%d/%d, tpm=%d/%d, new_req_tokens=%d)",
                 sleep_secs,
                 self._req_count,
-                self._max_rpm,
+                settings.llm_max_rpm,
                 self._token_count,
-                self._max_tpm,
+                settings.llm_max_tpm,
                 estimated_tokens,
             )
             time.sleep(sleep_secs)
@@ -82,7 +82,7 @@ class GeminiRateLimiter:
     def record(self, tokens: int) -> None:
         """Record a completed request and its token usage in the current window.
 
-        Call this immediately after a successful Gemini API call.
+        Call this immediately after a successful LLM call.
 
         Args:
             tokens: Estimated or actual input token count for the completed call.
@@ -94,4 +94,4 @@ class GeminiRateLimiter:
 
 # Module-level singleton; shared across all workspace build functions so
 # concurrent builds (if ever parallelised) respect the same quota window.
-rate_limiter = GeminiRateLimiter(max_rpm=14, max_tpm=100_000)
+rate_limiter = RateLimiter()

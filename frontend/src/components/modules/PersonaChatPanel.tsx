@@ -202,7 +202,7 @@ export function PersonaChatPanel({
       <div>
         <p className="font-mono text-xs uppercase tracking-widest">Persona chat</p>
         <p className="mt-1 text-xs text-[var(--cm-text-muted)]">
-          Replies via Google Gemini using their real messages as style context
+          Replies use their real messages as style context
         </p>
         {hasConversationSummary ? (
           <p className="mt-1 font-mono text-[10px] uppercase text-[var(--cm-text-muted)]">

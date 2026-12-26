@@ -8,7 +8,7 @@
 the persona who they are talking to (the other person's profile from the same workspace).
 
 ``persona_summarize_conversation`` returns a single-turn summarization prompt string
-for rolling context compression (called via ``gemini_service.chat``).
+for rolling context compression (called via ``llm_service.chat``).
 """
 
 from __future__ import annotations

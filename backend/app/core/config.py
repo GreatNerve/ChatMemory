@@ -2,6 +2,9 @@ from functools import lru_cache
 from pathlib import Path
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from typing import Literal
+
+ProviderId = Literal["gemini", "openai", "claude", "xai", "groq"]
 
 
 class Settings(BaseSettings):
@@ -15,10 +18,29 @@ class Settings(BaseSettings):
     embed_model: str = "intfloat/multilingual-e5-large"
     vector_store: str = "chroma"  # chroma | file | auto
 
+    # Hosted model. The Settings page can override the provider and model names.
+    llm_provider: ProviderId = "gemini"
     gemini_api_key: str = ""
+    openai_api_key: str = ""
+    anthropic_api_key: str = ""
+    xai_api_key: str = ""
+    groq_api_key: str = ""
+    # *_model writes replies; *_fast_model plans searches and checks facts.
     gemini_model: str = "gemini-3.5-flash"
-    # Query planning and fact checks. A separate model also has a separate free-tier quota.
     gemini_fast_model: str = "gemini-3.5-flash-lite"
+    openai_model: str = "gpt-6.2-sol"
+    openai_fast_model: str = "gpt-6-luna"
+    claude_model: str = "claude-opus-5-6"
+    claude_fast_model: str = "claude-haiku-5-5"
+    xai_model: str = "grok-4.7"
+    xai_fast_model: str = "grok-4.3"
+    groq_model: str = "openai/gpt-oss-120b"
+    groq_fast_model: str = "openai/gpt-oss-20b"
+    # Every provider except Gemini. Empty leaves it out, for models that reject it.
+    llm_reasoning_effort: str = "low"
+    # Persona builds and fact extraction wait to stay under these.
+    llm_max_rpm: int = 14
+    llm_max_tpm: int = 100_000
 
     api_host: str = "0.0.0.0"
     api_port: int = 8000
@@ -37,7 +59,7 @@ class Settings(BaseSettings):
     evidence_rerank_pool: int = 80  # fused candidates sent to the reranker
     evidence_top_k: int = 8
     evidence_min_score: float = 0.05
-    # Both spend extra Gemini calls. Fact extraction: one call per 400 messages per index.
+    # Both spend extra model calls. Fact extraction: one call per 400 messages per index.
     fact_extraction_enabled: bool = False
     # One fast-model call per factual reply, on top of the free rule-based checks.
     model_fact_check_enabled: bool = True

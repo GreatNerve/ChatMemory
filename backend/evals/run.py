@@ -14,7 +14,7 @@ from evals.common import (
     app_model,
     ask_json,
     eval_dir,
-    install_paced_client,
+    install_pacing,
     load_corpus,
     load_eval_set,
 )
@@ -148,8 +148,8 @@ def _estimated_calls(questions: list[EvalQuestion]) -> int:
 def main(workspace_id: str, label: str, limit: int | None, confirmed: bool) -> None:
     estimate = _estimated_calls(load_eval_set(workspace_id).questions[:limit])
     if not confirmed:
-        raise SystemExit(f"This makes about {estimate} Gemini calls. Add --yes to run it.")
-    paced = install_paced_client()
+        raise SystemExit(f"This makes about {estimate} model calls. Add --yes to run it.")
+    paced = install_pacing()
     embed._ensure_local_model()  # noqa: SLF001
     eval_set = load_eval_set(workspace_id)
     corpus = load_corpus(workspace_id)
@@ -229,6 +229,6 @@ if __name__ == "__main__":
     parser.add_argument("workspace_id")
     parser.add_argument("label")
     parser.add_argument("--limit", type=int)
-    parser.add_argument("--yes", action="store_true", help="accept the Gemini calls this makes")
+    parser.add_argument("--yes", action="store_true", help="accept the model calls this makes")
     args = parser.parse_args()
     main(args.workspace_id, args.label, args.limit, args.yes)

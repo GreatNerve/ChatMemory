@@ -1,4 +1,4 @@
-"""Persona chat — Gemini style mimic with local RAG context."""
+"""Persona chat — style mimic with local RAG context."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from app.prompts.persona_chat import (
     persona_summarize_conversation,
     persona_system_prompt,
 )
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services import workspace as workspace_service
 from app.services.analytics import format_seconds
 from app.services.evidence import resolve_message_ids
@@ -141,9 +141,9 @@ def _persona_background(person: PersonDetail) -> str:
     return "\n\n".join(parts)
 
 
-def _require_gemini_persona(person: PersonDetail) -> None:
-    if not gemini_service.is_gemini_model_name(person.ollama_model_name):
-        raise gemini_service.GeminiError(
+def _require_current_persona(person: PersonDetail) -> None:
+    if person.ollama_model_name not in llm_service.PROVIDERS:
+        raise llm_service.LLMError(
             "Legacy persona model is no longer supported. Re-activate the persona from the UI."
         )
 
@@ -308,9 +308,9 @@ def summarize_conversation(
     person: PersonDetail,
     history: list[dict[str, str]],
 ) -> tuple[str, int]:
-    """Summarize older chat turns via Gemini for rolling context compression."""
+    """Summarize older chat turns for rolling context compression."""
     if not history:
-        raise gemini_service.GeminiError("No history to summarize")
+        raise llm_service.LLMError("No history to summarize")
 
     lines = [
         f"{'User' if turn['role'] == 'user' else person.display_name}: {turn['content']}"
@@ -320,14 +320,14 @@ def summarize_conversation(
     est = estimate_tokens(prompt)
     rate_limiter.acquire(est)
     try:
-        summary = gemini_service.chat(
-            [{"role": "user", "content": prompt}],
+        summary = llm_service.chat(
+            prompt,
             temperature=0.4,
         ).strip()
     finally:
         rate_limiter.record(est)
     if not summary:
-        raise gemini_service.GeminiError("Gemini returned an empty summary")
+        raise llm_service.LLMError("The model returned an empty summary")
     return summary, len(history)
 
 
@@ -390,7 +390,7 @@ def run_turn(
     on_stage: StageSink | None = None,
 ) -> tuple[list[str], PersonaChatDebugMeta]:
     """One persona turn: the reply as 1-3 messages, plus how it was grounded."""
-    _require_gemini_persona(person)
+    _require_current_persona(person)
     turn = run_persona_turn(
         _initial_state(workspace_id, person, history, user_message, conversation_summary),
         on_stage,
@@ -456,7 +456,7 @@ def sse_stream(
             yield event(stage)
         try:
             messages, meta = future.result()
-        except gemini_service.GeminiError as exc:
+        except llm_service.LLMError as exc:
             logger.warning("Persona chat error: %s", exc)
             yield event({"error": str(exc)})
             return

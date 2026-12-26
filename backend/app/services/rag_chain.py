@@ -7,7 +7,7 @@ from app.core.schemas import AskResponse, Citation
 from app.prompts.qa import QA_SYSTEM, qa_fix_note, qa_prompt
 from app.prompts.validation import fact_check_prompt
 from app.services import evidence as evidence_service
-from app.services import gemini as gemini_service
+from app.services import llm as llm_service
 from app.services import workspace as workspace_service
 from app.services.guardrails import find_issues
 from app.services.retrieval import hybrid_search
@@ -45,13 +45,13 @@ def _issues(
         return issues
     rendered = "\n\n".join(e.render() for e in evidence)
     try:
-        return gemini_service.generate_structured(
+        return llm_service.generate_structured(
             fact_check_prompt(draft.answer, rendered, question, ""),
             _FactCheck,
             temperature=0.0,
             fast=True,
         ).unsupported_claims
-    except gemini_service.GeminiError as exc:
+    except llm_service.LLMError as exc:
         # The deterministic checks already passed; do not lose the answer over this.
         logger.warning("Fact check unavailable: %s", exc)
         return []
@@ -86,9 +86,9 @@ def run_qa_pipeline(
     date_from: str | None = None,
     date_to: str | None = None,
 ) -> AskResponse:
-    configured, err = gemini_service.config_status()
+    configured, err = llm_service.config_status()
     if not configured:
-        raise gemini_service.GeminiNotConfiguredError(err)
+        raise llm_service.LLMNotConfiguredError(err)
 
     plan = evidence_service.plan_query(workspace_id, question, [])
     # Filters the user set win over dates the planner inferred.
@@ -101,11 +101,11 @@ def run_qa_pipeline(
         timeline = workspace_service.load_export_timeline(workspace_id)
         members = sorted({m.sender for m in timeline})
         prompt = qa_prompt(question, "\n\n".join(e.render() for e in evidence))
-        draft = gemini_service.generate_structured(prompt, QaAnswer, system=QA_SYSTEM)
+        draft = llm_service.generate_structured(prompt, QaAnswer, system=QA_SYSTEM)
         issues = _issues(draft, question, evidence, members) if draft.status != "not_found" else []
         if issues:
             logger.info("Q&A draft rejected: %s", issues)
-            draft = gemini_service.generate_structured(
+            draft = llm_service.generate_structured(
                 prompt + qa_fix_note(issues), QaAnswer, system=QA_SYSTEM
             )
             if draft.status != "not_found" and _issues(draft, question, evidence, members):
