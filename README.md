@@ -1,186 +1,134 @@
-# ChatMemory
+<p align="center">
+  <img src="docs/images/banner.svg" alt="ChatMemory: ask your WhatsApp chats anything, and see the real messages behind each answer" width="100%">
+</p>
 
-**Persona chat from WhatsApp exports** — local-first RAG over group chat history, grounded Q&A with citations, and per-speaker style mimic with optional memory recall. Hinglish and English.
+Years of plans, jokes and decisions sit in your WhatsApp groups, and scrolling is the only way back to them. WhatsApp search finds a word, but not an answer.
 
-## Architecture
+**ChatMemory reads an exported chat and answers questions about it.** Ask in Hinglish or English, and it shows the messages the answer came from. You can also build a persona of someone in the chat, which replies the way they text. The app and the search run on your own PC, and you pick which AI writes the replies.
 
-```
-┌──────────────────┐     REST + SSE      ┌─────────────────────────────┐
-│  Next.js :3000   │ ──────────────────► │  FastAPI :8000              │
-│  (browser UI)    │                     │  LangGraph · services       │
-└──────────────────┘                     └───────────┬─────────────────┘
-                                                   │
-                     ┌─────────────────────────────┼─────────────────────────────┐
-                     │                             │                             │
-                     ▼                             ▼                             ▼
-            ┌────────────────┐           ┌────────────────┐           ┌────────────────┐
-            │  ./data/       │           │  Chroma        │           │  Your chosen AI│
-            │  workspaces    │           │  per workspace │           │  (API)         │
-            └────────────────┘           └────────────────┘           └────────────────┘
-                                                   │
-                                                   ▼
-                                          ┌────────────────┐
-                                          │  CUDA / CPU    │
-                                          │  e5-large embed│
-                                          └────────────────┘
-```
+## What it does
 
-| Layer | Choice |
-|-------|--------|
-| Frontend | Next.js (App Router), pnpm, TanStack Query, Zod |
-| Backend | FastAPI, uv, LangGraph |
-| Reads / Q&A | Chroma + `multilingual-e5-large` + hybrid BM25 + local reranker + your chosen AI |
-| Persona | Style learned from real messages + checked recall at chat time |
-| AI provider | Gemini, OpenAI, Claude, Grok (xAI) or Groq — switch in Settings or `LLM_PROVIDER` |
-| Embeddings | `intfloat/multilingual-e5-large` via sentence-transformers (CUDA or CPU) |
-| Data | `./data/` at repo root (gitignored) |
-| UI | Neo-brutalism, dark mode only |
+| | |
+|---|---|
+| 🔎 **Answers with proof** | Each answer on the Ask page lists the messages it used, with the sender and time. |
+| 🤷 **Admits when it doesn't know** | If the chat has no answer, it says so and shows the closest messages. |
+| 🎭 **Texts like your friend** | A persona picks up someone's words, message length, emojis and even how fast they usually reply. |
+| ✅ **Checks before it speaks** | Facts are compared with the real messages, and a reply that fails is rewritten or dropped. |
+| 🗣️ **Speaks Hinglish** | Search and replies work in Hinglish, English, or a mix of the two. |
+| 📊 **Shows the group's rhythm** | Busiest hours, reply times, who talks most, and who talks to whom. |
+| 🔁 **Works with five AI providers** | Gemini, OpenAI, Claude, Grok or Groq. Switch in Settings without rebuilding anything. |
 
-Four LangGraph pipelines: **ingest**, **qa**, **persona_train**, **persona_chat**. Full detail: [docs/architecture.md](./docs/architecture.md).
+<p align="center">
+  <img src="docs/images/screenshot.png" alt="The overview page of a made-up group chat: message count, busiest hours and most active days" width="860">
+</p>
 
-## Quick start
+## How it works
 
-**Prerequisites:** [uv](https://docs.astral.sh/uv/) (Python 3.12+), [Node.js](https://nodejs.org/) 20+, [pnpm](https://pnpm.io/), and an API key for one AI provider: [Gemini](https://aistudio.google.com/apikey), [OpenAI](https://platform.openai.com/api-keys), [Claude](https://platform.claude.com/settings/keys), [Grok](https://console.x.ai) or [Groq](https://console.groq.com/keys).
+<p align="center">
+  <img src="docs/images/how-it-works.svg" alt="The chat is read and indexed once on your PC. Each question is then planned, searched for, answered and checked." width="100%">
+</p>
 
-**Terminal 1 — backend**
+The search runs on your own computer, with open models:
+
+| Job | Model or tool | Licence |
+|---|---|---|
+| Finding messages by meaning | [multilingual-e5-large](https://huggingface.co/intfloat/multilingual-e5-large) | MIT |
+| Picking the best matches | [bge-reranker-v2-m3](https://huggingface.co/BAAI/bge-reranker-v2-m3) | Apache 2.0 |
+| Storing the search index | [Chroma](https://github.com/chroma-core/chroma) | Apache 2.0 |
+| Running the steps in order | [LangGraph](https://github.com/langchain-ai/langgraph) | MIT |
+
+On a laptop with an RTX 3050, a chat of 2,600 messages was ready to search in about a minute. A question usually takes 2 or 3 calls to your AI provider.
+
+## Get started
+
+You need [uv](https://docs.astral.sh/uv/), [Node.js](https://nodejs.org/) 20 or newer, [pnpm](https://pnpm.io/), and an API key from **one** provider: [Gemini](https://aistudio.google.com/apikey), [OpenAI](https://platform.openai.com/api-keys), [Claude](https://platform.claude.com/settings/keys), [Grok](https://console.x.ai) or [Groq](https://console.groq.com/keys). An NVIDIA graphics card makes indexing faster, but is not required.
+
+**1. Start the backend.** Put your key in `.env`, and set `LLM_PROVIDER` if you don't use Gemini.
 
 ```bash
 cd backend
 cp .env.example .env
-# Set LLM_PROVIDER and its API key in .env (Gemini, OpenAI, Claude, Grok or Groq)
 uv sync
-uv run uvicorn app.main:app --reload --port 8000
+uv run uvicorn app.main:app --port 8000
 ```
 
-**Terminal 2 — frontend**
+**2. Start the app** in a second terminal.
 
 ```bash
 cd frontend
-cp .env.local.example .env.local
 pnpm install
 pnpm dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000). API base: `http://127.0.0.1:8000/api/v1`.
+**3. Export a chat.** In WhatsApp, open the chat, choose **Export chat**, then **Without media**.
 
-Set `NEXT_PUBLIC_API_URL=http://127.0.0.1:8000/api/v1` in `frontend/.env.local`.
+**4. Open [localhost:3000](http://localhost:3000)**, create a workspace with the `.txt` file, and ask away.
 
-Full setup (CUDA, Windows ML policy, pre-commit, troubleshooting): [COMMANDS.md](./COMMANDS.md).
+> [!NOTE]
+> The first start downloads about 4.5 GB of search models. Later starts use the saved copy.
 
-## Persona chat flow
+<details>
+<summary><b>Build a persona</b></summary>
 
-One graph in `backend/app/graphs/persona_chat.py`. Every factual reply is checked against real messages before you see it.
+1. Open **People** and pick someone with at least 50 messages. 200 or more gives a better result.
+2. Tick the box to confirm that you have their permission, then press **Activate persona**.
+3. When it is ready, start chatting. You can open the chat in full screen or save it as a PDF.
 
-```mermaid
-flowchart LR
-    M[message] --> P[plan searches]
-    P -->|small talk| G[write reply]
-    P --> R[retrieve evidence — local] --> G --> C[check facts]
-    C -->|ok| O[reply]
-    C -->|first draft fails| G
-    C -->|second draft fails| D[plain don't know, in their words] --> O
-```
+</details>
 
-- Small talk takes 1 model call, a factual reply 2-3, and a rewrite adds 1-2.
-- The thinking panel shows each stage live. `debugMeta` on the last event says whether the reply was grounded.
+<details>
+<summary><b>Something is not right?</b></summary>
 
-Detail: [docs/langgraph/persona-chat.md](./docs/langgraph/persona-chat.md).
+- **The upload fails:** use the `.txt` file. If WhatsApp gave you a `.zip`, unpack it first. The chat needs at least 50 messages.
+- **Ask or persona chat returns an error 503:** the key for the selected provider is missing. Add it to `backend/.env` and restart the backend.
+- **"Embedding model loading" stays on screen:** the first download is still running. The backend terminal shows its progress.
+- **Indexing is slow on an NVIDIA card:** run `uv sync --reinstall-package torch` in `backend`, then restart.
+- **Windows blocks PyTorch:** see [the Windows steps](COMMANDS.md#windows-pytorch--numpy-blocked).
+- **Answers got worse after changing `EMBED_MODEL`:** press **Rebuild index** on the workspace page.
 
-## Persona training pipeline
+More help is in [COMMANDS.md](COMMANDS.md).
 
-WhatsApp export is ingested first (parse → embed → Chroma). Training builds a style profile from indexed messages. It works with every AI provider, so switching needs no retraining.
+</details>
 
-```mermaid
-flowchart LR
-    EXP[WhatsApp .txt export] --> ING[ingest graph]
-    ING --> CH[(Chroma + BM25)]
-    TR[POST /train + consent] --> PT[persona_train job]
+## Privacy
 
-    subgraph PT["persona_train — SSE steps"]
-        direction TB
-        V[validating]
-        RS[refreshing_samples]
-        SP[style_profile]
-        CA[chat_analysis]
-        PE[personality]
-        WS[writing_style]
-        LS[listening_style]
-        RE[relationship_emotional]
-        TF[typing_fingerprint]
-        RP[response_patterns]
-        VS[voice_samples]
-        AC[activating → ready_model]
-    end
+- **Stays on your PC:** the exported chat, the search index and everything else in `data/`. Indexing does not contact an AI provider unless you turn on `FACT_EXTRACTION_ENABLED`.
+- **Goes to the AI provider you choose:** your questions, the names of chat members, and the excerpts needed to answer. Building a persona sends all of that person's text messages, and chatting with it sends samples of them.
 
-    CH --> PT
-    V --> RS --> SP --> CA --> PE --> WS --> LS --> RE --> TF --> RP --> VS --> AC
-```
+There is no account and no login, so don't put the app on a public server.
 
-LLM extraction steps (`chat_analysis` through `voice_samples`) are **non-fatal** — failures log a warning and activation continues. Build-time calls stay under `LLM_MAX_RPM` / `LLM_MAX_TPM`. Detail: [docs/langgraph/persona-train.md](./docs/langgraph/persona-train.md).
+> [!IMPORTANT]
+> Only build a persona of someone who has agreed to it. ChatMemory is meant for personal use, and comes without a warranty.
 
-## Retrieval
+## Good to know
 
-Q&A and persona chat share `backend/app/services/evidence.py`. It runs locally.
+This is a young project, developed on Windows. It reads WhatsApp exports from Android and iPhone, without photos or voice notes. Each group is its own workspace, so one question can't search several groups.
 
-```mermaid
-flowchart LR
-    Q[planned queries] --> V[Chroma: messages, conversation chunks, facts]
-    Q --> B[BM25 keywords]
-    V --> F[rank fusion] 
-    B --> F --> K[bge reranker] --> T[top 8 excerpts with dates]
-```
+## For developers
 
-Speaker and date filters apply before ranking. Tuning values are the `evidence_*` settings in `backend/app/core/config.py`.
-
-## Testing
-
-| Command (from `backend/`) | Checks | Cost |
-|---|---|---|
-| `uv run pytest` | Everything, including upload to grounded reply, and each provider's real SDK against a local server | Free, offline |
-| `uv run python -m evals.retrieval <workspace_id>` | Whether search finds the right messages in your chat | Free, local |
-| `uv run python -m evals.smoke --yes` | Your key and model names | 2 small calls |
-| `uv run python -m evals.run <workspace_id> <label> --yes` | Correctness, stalling, invented facts, speed | About 5 calls per question |
-
-## Project layout
-
-| Path | Role |
-|------|------|
-| `backend/app/` | FastAPI routes, LangGraph graphs, services, prompts |
-| `frontend/src/` | Next.js App Router, neo-brutalism UI, TanStack Query |
-| `docs/` | Architecture, API, LangGraph flows, design system |
-| `data/` | Runtime workspaces, Chroma, exports — **gitignored** |
-| `graphify-out/` | Local codebase knowledge graph — **gitignored** |
-
-Package-level notes: [backend/README.md](./backend/README.md), [frontend/README.md](./frontend/README.md).
-
-## Codebase exploration (graphify)
-
-Build a local knowledge graph for architecture navigation:
+The backend is Python with FastAPI and LangGraph. The frontend is Next.js with TanStack Query. Run these from `backend/`:
 
 ```bash
-uv tool install graphifyy   # one-time
-/graphify .                 # from repo root
-graphify query "How does persona chat retrieval work?"
+uv run pytest                                          # all tests, free and offline
+uv run python -m evals.retrieval <workspace_id>        # does search find the right messages? free
+uv run python -m evals.smoke --yes                     # checks your key and models, 2 paid calls
+uv run python -m evals.run <workspace_id> <label> --yes # answer quality, about 5 paid calls per question
 ```
 
-Setup and commands: [docs/graphify.md](./docs/graphify.md). Agent rule: [.cursor/rules/graphify.mdc](./.cursor/rules/graphify.mdc).
+| Folder | Contents |
+|---|---|
+| [backend/app/graphs](backend/app/graphs) | The four flows: indexing, questions, building a persona, persona chat |
+| [backend/app/services](backend/app/services) | Search, fact checks, AI providers, chat parser |
+| [backend/app/prompts](backend/app/prompts) | Every prompt, in one place |
+| [backend/evals](backend/evals) | Quality checks on your own chats |
+| [frontend/src](frontend/src) | The web app |
 
-## Documentation
-
-| Doc | Contents |
-|-----|----------|
-| [docs/README.md](./docs/README.md) | Documentation index and build order |
-| [CONTEXT.md](./CONTEXT.md) | Domain terms, locked decisions, stack |
-| [AGENTS.md](./AGENTS.md) | Agent workflow, layout, dev commands |
-| [docs/architecture.md](./docs/architecture.md) | System overview, data flows, GPU strategy |
-| [docs/api.md](./docs/api.md) | REST + SSE contract |
-| [docs/ui-design.md](./docs/ui-design.md) | Neo-brutalism design system |
-| [docs/data-layout.md](./docs/data-layout.md) | On-disk schema under `./data/` |
-| [docs/langgraph/](./docs/langgraph/) | Ingest, Q&A, persona train, persona chat |
-| [docs/graphify.md](./docs/graphify.md) | Knowledge graph setup |
-
-## License & disclaimer
-
-ChatMemory is for **personal, local use** on your own machine. Chat exports stay on disk; only calls to the AI provider you choose leave the machine (Q&A, persona build, persona chat).
-
-No warranty. You are responsible for consent when building personas from real conversations. Examples in this repo use fictional workspace and speaker names only.
+| Read more | |
+|---|---|
+| [Architecture](docs/architecture.md) | How the parts fit together |
+| [API](docs/api.md) | Endpoints and live progress events |
+| [Flows](docs/langgraph) | Each step, with diagrams |
+| [Data layout](docs/data-layout.md) | What is stored in `data/` |
+| [UI design](docs/ui-design.md) | Colours, type and components |
+| [Decisions](docs/decisions.md) | What was chosen, and why |
+| [CONTEXT.md](CONTEXT.md) and [AGENTS.md](AGENTS.md) | Terms and working rules, for people and coding agents |
