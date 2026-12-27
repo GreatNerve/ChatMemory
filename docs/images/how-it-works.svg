@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 480" role="img" aria-label="How ChatMemory works: the chat is indexed once on your PC, then every question goes through plan, find, write and check">
+  <style>.m { font-family: "Space Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace; } .b { font-family: "IBM Plex Sans", "Segoe UI", Helvetica, Arial, sans-serif; }</style>
+  <defs><marker id="af5f5f5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#f5f5f5"/></marker><marker id="a00ccff" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M0 0L10 5L0 10Z" fill="#00ccff"/></marker></defs>
+  <rect x="2" y="2" width="1276" height="476" fill="#0a0a0a" stroke="#f5f5f5" stroke-width="4"/>
+  <g class="m" font-size="15" font-weight="700" fill="#f5f5f5"><text x="36" y="56">ONCE PER CHAT</text><text x="36" y="264">EVERY QUESTION</text></g>
+  <g text-anchor="middle">
+  <rect x="36" y="82" width="172" height="112" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3"/><text class="m" x="122" y="119" font-size="16" font-weight="700" fill="#0a0a0a">CHAT EXPORT</text><text class="b" x="122" y="147" font-size="15" fill="#444444">WhatsApp .txt</text><text class="b" x="122" y="168" font-size="15" fill="#444444">without media</text>
+  <rect x="243" y="82" width="172" height="112" fill="#141414" stroke="#e8ff00" stroke-width="3"/><text class="m" x="329" y="119" font-size="16" font-weight="700" fill="#f5f5f5">READ</text><text class="b" x="329" y="147" font-size="15" fill="#a3a3a3">who said what,</text><text class="b" x="329" y="168" font-size="15" fill="#a3a3a3">and when</text>
+  <rect x="450" y="82" width="172" height="112" fill="#141414" stroke="#e8ff00" stroke-width="3"/><text class="m" x="536" y="119" font-size="16" font-weight="700" fill="#f5f5f5">INDEX</text><text class="b" x="536" y="147" font-size="15" fill="#a3a3a3">by meaning and</text><text class="b" x="536" y="168" font-size="15" fill="#a3a3a3">by keyword</text>
+  <rect x="657" y="82" width="172" height="112" fill="#141414" stroke="#00ccff" stroke-width="3"/><text class="m" x="743" y="119" font-size="16" font-weight="700" fill="#f5f5f5">LEARN STYLE</text><text class="b" x="743" y="147" font-size="15" fill="#a3a3a3">how one person</text><text class="b" x="743" y="168" font-size="15" fill="#a3a3a3">texts (personas)</text>
+  <rect x="36" y="288" width="172" height="112" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3"/><text class="m" x="122" y="325" font-size="16" font-weight="700" fill="#0a0a0a">YOUR QUESTION</text><text class="b" x="122" y="353" font-size="15" fill="#444444">in Hinglish</text><text class="b" x="122" y="374" font-size="15" fill="#444444">or English</text>
+  <rect x="243" y="288" width="172" height="112" fill="#141414" stroke="#00ccff" stroke-width="3"/><text class="m" x="329" y="325" font-size="16" font-weight="700" fill="#f5f5f5">PLAN</text><text class="b" x="329" y="353" font-size="15" fill="#a3a3a3">what to search for,</text><text class="b" x="329" y="374" font-size="15" fill="#a3a3a3">and which dates</text>
+  <rect x="450" y="288" width="172" height="112" fill="#141414" stroke="#e8ff00" stroke-width="3"/><text class="m" x="536" y="325" font-size="16" font-weight="700" fill="#f5f5f5">FIND</text><text class="b" x="536" y="353" font-size="15" fill="#a3a3a3">the best excerpts,</text><text class="b" x="536" y="374" font-size="15" fill="#a3a3a3">ranked again</text>
+  <rect x="657" y="288" width="172" height="112" fill="#141414" stroke="#00ccff" stroke-width="3"/><text class="m" x="743" y="325" font-size="16" font-weight="700" fill="#f5f5f5">WRITE</text><text class="b" x="743" y="353" font-size="15" fill="#a3a3a3">only from what</text><text class="b" x="743" y="374" font-size="15" fill="#a3a3a3">was found</text>
+  <rect x="864" y="288" width="172" height="112" fill="#141414" stroke="#00ccff" stroke-width="3"/><text class="m" x="950" y="325" font-size="16" font-weight="700" fill="#f5f5f5">CHECK</text><text class="b" x="950" y="353" font-size="15" fill="#a3a3a3">every fact against</text><text class="b" x="950" y="374" font-size="15" fill="#a3a3a3">the messages</text>
+  <rect x="1071" y="288" width="172" height="112" fill="#f5f5f5" stroke="#f5f5f5" stroke-width="3"/><text class="m" x="1157" y="325" font-size="16" font-weight="700" fill="#0a0a0a">ANSWER</text><text class="b" x="1157" y="353" font-size="15" fill="#444444">backed by the chat,</text><text class="b" x="1157" y="374" font-size="15" fill="#444444">or “not found”</text>
+  </g>
+  <path d="M208 138H241" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M415 138H448" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M622 138H655" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M208 344H241" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M415 344H448" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M622 344H655" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M829 344H862" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M1036 344H1069" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M536 194V286" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <path d="M743 194V286" fill="none" stroke="#00ccff" stroke-width="3" stroke-dasharray="8 6" marker-end="url(#a00ccff)"/>
+  <path d="M950 400V436H743V402" fill="none" stroke="#f5f5f5" stroke-width="3" marker-end="url(#af5f5f5)"/>
+  <text class="b" x="964" y="441" font-size="15" fill="#a3a3a3">one rewrite if a fact does not hold up</text>
+  <g class="m" font-size="14" font-weight="700" fill="#f5f5f5"><rect x="906" y="98" width="20" height="20" fill="#141414" stroke="#e8ff00" stroke-width="3"/><text x="940" y="113">ON YOUR PC</text><rect x="906" y="138" width="20" height="20" fill="#141414" stroke="#00ccff" stroke-width="3"/><text x="940" y="153">THE AI YOU CHOOSE</text></g>
+</svg>
